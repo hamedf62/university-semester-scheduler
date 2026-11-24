@@ -13,6 +13,7 @@ class Metrics:
     student_presence_days: int = 0
     student_gap_units: int = 0
     room_waste_seats: int = 0
+    weeks: int = 1
     sessions_by_ordinal: dict = field(default_factory=dict)
     per_teacher: dict = field(default_factory=dict)
     per_group: dict = field(default_factory=dict)
@@ -27,14 +28,27 @@ class Metrics:
             "student_presence_days": self.student_presence_days,
             "student_gap_hours": round(self.student_gap_units / 2, 2),
             "room_waste_seats": self.room_waste_seats,
+            "weeks": self.weeks,
             "sessions_by_ordinal": self.sessions_by_ordinal,
         }
 
 
-def compute_metrics(instance, placements):
+def normalise_goal_values(goals: list[dict], weeks: int) -> list[dict]:
+    """مقدار هدف‌های «وقفه» از واحدِ هر هفته به ساعتِ یک هفته تبدیل می‌شود تا
+    با سنجه‌ها (که تقسیم بر تعداد هفته‌های چرخه شده‌اند) هم‌خوان باشد."""
+    divisor = max(1, int(weeks or 1))
+    for goal in goals:
+        if goal.get("name") in ("teacher_gap", "student_gap") and goal.get("value") is not None:
+            goal["value"] = round(goal["value"] / divisor, 2)
+    return goals
+
+
+def compute_metrics(instance, placements, room_assignments=None):
     slots = {s.id: s for s in instance.slots}
     meetings = {m.key: m for m in instance.meetings}
+    rooms = {r.id: r for r in instance.rooms}
     metrics = Metrics(total_sessions=len(instance.meetings), scheduled_sessions=len(placements))
+    metrics.weeks = len(getattr(instance, "weeks", (0, 1)))
     metrics.unassigned_sessions = metrics.total_sessions - metrics.scheduled_sessions
 
     teacher_presence = {}
@@ -87,11 +101,12 @@ def compute_metrics(instance, placements):
         metrics.student_presence_days += instance.group_population.get(gid, 1) * len(days)
         metrics.per_group[gid] = {"presence_days": len(days)}
 
-    for key in placements:
-        meeting = meetings[key]
-        candidates = [
-            r for r in instance.rooms if r.kind == meeting.room_kind and r.capacity >= meeting.population
-        ]
-        if candidates:
-            metrics.room_waste_seats += min(r.capacity - meeting.population for r in candidates)
+    # دورریز صندلی فقط از کلاسِ واقعاً تخصیص‌یافته محاسبه می‌شود؛ اگر نگاشت
+    # اتاق‌ها داده نشده باشد، صفر می‌ماند تا عدد گمراه‌کننده ساخته نشود.
+    for key, room_id in (room_assignments or {}).items():
+        meeting = meetings.get(key)
+        room = rooms.get(room_id)
+        if meeting is None or room is None:
+            continue
+        metrics.room_waste_seats += max(0, room.capacity - meeting.population)
     return metrics

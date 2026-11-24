@@ -1,0 +1,586 @@
+"""ورود فایل ارائهٔ دروس (خروجی گلستان) و ساخت پروژهٔ برنامه‌ریزی.
+
+فایل نمونه: ۲۱ ستون، هر ردیف یک «گروه درس» با کد `شماره_گروه`.
+برنامه‌ریزی از نو انجام می‌شود، پس زمان و مکان فعلی فقط به‌عنوان
+«زمان/کلاس فعلی» نگه داشته می‌شوند و نوع کلاس (سایت/آزمایشگاه/سالن)
+از همان‌جا استخراج می‌شود.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import date
+
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import select
+
+from app.models import (
+    Assignment,
+    Classroom,
+    Course,
+    CurriculumEntry,
+    Faculty,
+    Project,
+    Section,
+    SolverRun,
+    StudentGroup,
+    Teacher,
+    TeacherCourse,
+    Term,
+    TimeSlot,
+    UnassignedSession,
+)
+from app.models.enums import RoomType, SemesterType
+from app.utils.jalali import from_jalali
+
+SLOT_TIMES = [
+    ("08:00", "10:00"),
+    ("10:00", "12:00"),
+    ("12:00", "14:00"),
+    ("14:00", "16:00"),
+    ("16:00", "18:00"),
+    ("18:00", "20:00"),
+]
+WORK_DAYS = range(6)
+
+DAY_INDEX = {
+    "شنبه": 0,
+    "يكشنبه": 1,
+    "یکشنبه": 1,
+    "يك شنبه": 1,
+    "یک شنبه": 1,
+    "دوشنبه": 2,
+    "دو شنبه": 2,
+    "سهشنبه": 3,
+    "سه شنبه": 3,
+    "چهارشنبه": 4,
+    "چهار شنبه": 4,
+    "پنجشنبه": 5,
+    "پنج شنبه": 5,
+    "جمعه": 6,
+}
+DAY_NAMES = ("شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه")
+
+PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+SPACES = re.compile(r"\s+")
+SESSION_RE = re.compile(
+    r"درس\((?P<kind>[^)]+)\):\s*(?P<day>.+?)\s*(?P<start>\d{1,2}:\d{2})-(?P<end>\d{1,2}:\d{2})"
+    r"\s*(?P<parity>ف|ز)?\s*مکان:\s*(?P<place>.*)$"
+)
+CLASS_ROOM_RE = re.compile(r"كلاس(?:\s*شماره)?\s*(?P<num>\d+)\s*-?\s*(?P<building>.*)$")
+
+
+def normalise(text) -> str:
+    if text is None:
+        return ""
+    value = str(text).translate(PERSIAN_DIGITS)
+    value = value.replace("ي", "ی").replace("ك", "ک").replace("\u200c", " ")
+    return SPACES.sub(" ", value).strip()
+
+
+def to_int(value, default: int | None = None) -> int | None:
+    if value is None:
+        return default
+    text = normalise(value).replace(",", "")
+    if not text:
+        return default
+    try:
+        return int(float(text.replace("/", ".")))
+    except ValueError:
+        return default
+
+
+@dataclass(frozen=True)
+class ParsedSession:
+    kind: str
+    day: int
+    start: str
+    end: str
+    parity: str  # "odd" | "even" | "both"
+    location: str
+    room_code: str
+    room_name: str
+    room_type: str
+
+
+@dataclass
+class ParsedSection:
+    course_code: str
+    section_code: str
+    course_name: str
+    units: int
+    units_practical: int
+    capacity: int
+    registered: int
+    gender: str
+    teacher_name: str
+    department: str
+    sessions: list[ParsedSession] = field(default_factory=list)
+    restrictions: str = ""
+    note: str = ""
+
+
+@dataclass
+class ParsedWorkbook:
+    faculty_name: str
+    faculty_code: str
+    sections: list[ParsedSection]
+    warnings: list[str] = field(default_factory=list)
+    skipped: int = 0
+
+    @property
+    def departments(self) -> list[str]:
+        return sorted({s.department for s in self.sections if s.department})
+
+
+def _room_of(place: str, faculty_name: str) -> tuple[str, str, str]:
+    """(کد، نام، نوع) کلاس از متن مکان."""
+    location = normalise(place)
+    for prefix in (f"دانشکده {faculty_name}", "دانشکده علوم انسانی", "دانشکده فنی و مهندسی"):
+        if location.startswith(prefix):
+            location = location[len(prefix) :].strip()
+    location = re.sub(r"^[-،]\s*", "", location)
+    lowered = location.replace(" ", "")
+
+    if "آموزش مجازی" in location or "آنلاین" in location:
+        return "ONLINE", "کلاس مجازی (آنلاین)", RoomType.NORMAL.value
+    if "سایت" in location or "لابراتوار" in location:
+        numbers = re.findall(r"\d+", location)
+        code = f"LAB-{numbers[0]}" if numbers else "LAB-LANG"
+        if "ارشد" in location:
+            code = "LAB-PG"
+        return code, location or "سایت", RoomType.COMPUTER_SITE.value
+    if "کلینیک" in location or "آزمایشگاه" in location:
+        return "CLINIC", location, RoomType.LAB.value
+    if "ژیمناستیک" in location or "تنیس" in location or "سالن ورزش" in location:
+        code = "GYM" if "ژیمناستیک" in location else "PING"
+        return code, location, RoomType.WORKSHOP.value
+    if "آمفی" in location or "امفی" in lowered:
+        return "AMPHI", "آمفی‌تئاتر دانشکده", RoomType.NORMAL.value
+    if "طراوت" in location:
+        return "HALL-T", "سالن طراوت", RoomType.NORMAL.value
+    if "دفاع" in location:
+        return "DEF", "اتاق دفاع", RoomType.NORMAL.value
+    if "سالن مطالعه" in location:
+        return "READ-5", "جنب سالن مطالعه (طبقه پنجم)", RoomType.NORMAL.value
+
+    match = CLASS_ROOM_RE.search(location)
+    if match:
+        number = match.group("num")
+        building = match.group("building").strip(" -")
+        is_engineering = "فنی" in building
+        code = f"{'E' if is_engineering else 'H'}-{number}"
+        label = f"کلاس {number}"
+        if building:
+            label += f" ({building})"
+        return code, label, RoomType.NORMAL.value
+
+    slug = re.sub(r"[^0-9A-Za-zآ-ی]+", "-", location).strip("-")[:24]
+    return f"R-{slug or 'X'}", location or "کلاس", RoomType.NORMAL.value
+
+
+def parse_workbook(source: str | io.BytesIO) -> ParsedWorkbook:
+    import openpyxl
+
+    workbook = openpyxl.load_workbook(source, data_only=True, read_only=True)
+    sheet = workbook[workbook.sheetnames[0]]
+    rows = list(sheet.iter_rows(min_row=2, values_only=True))
+
+    faculty_name = ""
+    faculty_code = ""
+    sections: list[ParsedSection] = []
+    warnings: list[str] = []
+    skipped = 0
+    last: ParsedSection | None = None
+
+    for index, row in enumerate(rows, start=2):
+        row = list(row) + [None] * (21 - len(row))
+        raw_code = normalise(row[4])
+        restriction = normalise(row[15])
+
+        if not raw_code:
+            if last is not None and restriction and restriction not in ("ندارد", "-"):
+                last.restrictions = (last.restrictions + "؛ " + restriction).strip("؛ ")
+            continue
+
+        faculty_name = faculty_name or normalise(row[1])
+        faculty_code = faculty_code or normalise(row[0])
+
+        match = re.match(r"^(?P<course>\d+)[_-]?(?P<section>.*)$", raw_code)
+        if not match:
+            warnings.append(f"ردیف {index}: کد درس نامعتبر «{raw_code}» نادیده گرفته شد.")
+            skipped += 1
+            continue
+
+        units = to_int(row[6], 0) or 0
+        if not 1 <= units <= 6:
+            warnings.append(
+                f"ردیف {index}: تعداد واحد «{normalise(row[6])}» خارج از بازهٔ ۱ تا ۶ است؛ ردیف رد شد."
+            )
+            skipped += 1
+            continue
+
+        department = normalise(row[3])
+        teacher = normalise(row[12])
+        if teacher in ("", "-", "اساتید گروه آموزشی", "اساتيد گروه آموزشي"):
+            teacher = ""
+
+        parsed = ParsedSection(
+            course_code=match.group("course"),
+            section_code=normalise(match.group("section")) or "01",
+            course_name=normalise(row[5]),
+            units=units,
+            units_practical=max(0, min(6, to_int(row[7], 0) or 0)),
+            capacity=to_int(row[8], 0) or 0,
+            registered=to_int(row[9], 0) or 0,
+            gender=normalise(row[11]),
+            teacher_name=teacher,
+            department=department,
+            restrictions="" if restriction in ("ندارد", "-") else restriction,
+            note=normalise(row[20]),
+        )
+
+        for chunk in re.split(r"[،,]\s*(?=درس\()", normalise(row[13])):
+            found = SESSION_RE.match(chunk.strip())
+            if not found:
+                continue
+            day_name = found.group("day").strip(" ،")
+            day = DAY_INDEX.get(day_name.replace("  ", " "))
+            if day is None:
+                for key, value in DAY_INDEX.items():
+                    if key in day_name:
+                        day = value
+                        break
+            if day is None or day > 5:
+                continue
+            code, name, kind = _room_of(found.group("place"), faculty_name)
+            parity = {"ف": "odd", "ز": "even"}.get(found.group("parity") or "", "both")
+            parsed.sessions.append(
+                ParsedSession(
+                    kind=found.group("kind"),
+                    day=day,
+                    start=found.group("start").zfill(5),
+                    end=found.group("end").zfill(5),
+                    parity=parity,
+                    location=normalise(found.group("place")),
+                    room_code=code,
+                    room_name=name,
+                    room_type=kind,
+                )
+            )
+
+        sections.append(parsed)
+        last = parsed
+
+    if not sections:
+        raise ValueError("هیچ ردیف درسی معتبری در فایل پیدا نشد.")
+
+    return ParsedWorkbook(
+        faculty_name=faculty_name or "دانشکده علوم انسانی",
+        faculty_code=faculty_code or "18",
+        sections=sections,
+        warnings=warnings,
+        skipped=skipped,
+    )
+
+
+@dataclass
+class ImportResult:
+    project_id: int
+    project_name: str
+    term_code: str
+    faculty: str
+    departments: int
+    courses: int
+    sections: int
+    teachers: int
+    rooms: int
+    warnings: list[str]
+
+
+def _slot_for(start: str, end: str) -> int | None:
+    for ordinal, (slot_start, slot_end) in enumerate(SLOT_TIMES):
+        if slot_start == start:
+            return ordinal
+    return None
+
+
+async def import_workbook(
+    session: AsyncSession,
+    workbook: ParsedWorkbook,
+    *,
+    project_name: str | None = None,
+    term_code: str = "1405-1",
+    replace: bool = True,
+) -> ImportResult:
+    warnings = list(workbook.warnings)
+
+    faculty = (
+        await session.execute(select(Faculty).where(Faculty.code == "HUM-YAZD"))
+    ).scalars().first()
+    if faculty is None:
+        faculty = Faculty(name=workbook.faculty_name, code="HUM-YAZD")
+        session.add(faculty)
+        await session.commit()
+        await session.refresh(faculty)
+
+    term = (await session.execute(select(Term).where(Term.code == term_code))).scalars().first()
+    if term is None:
+        year, _, semester = term_code.partition("-")
+        start = from_jalali(f"{year}/07/01")
+        end = from_jalali(f"{year}/11/20")
+        term = Term(
+            code=term_code,
+            year=int(year or 1405),
+            semester=SemesterType.FIRST if semester in ("", "1") else SemesterType.SECOND,
+            start_date=start,
+            end_date=end,
+            total_weeks=16,
+            is_active=True,
+        )
+        session.add(term)
+        await session.commit()
+        await session.refresh(term)
+
+    existing_slots = {
+        (slot.day_of_week, slot.ordinal): slot
+        for slot in (await session.execute(select(TimeSlot))).scalars().all()
+    }
+    created_slots = False
+    for day in WORK_DAYS:
+        for ordinal, (start, end) in enumerate(SLOT_TIMES):
+            if (day, ordinal) not in existing_slots:
+                slot = TimeSlot(
+                    day_of_week=day, ordinal=ordinal, start_time=start, end_time=end, weight=4
+                )
+                session.add(slot)
+                existing_slots[(day, ordinal)] = slot
+                created_slots = True
+    if created_slots:
+        await session.commit()
+
+    # ── کلاس‌ها ────────────────────────────────────────────────────────────
+    # ظرفیت هر کلاس از بیشترین جمعیتِ کلاس‌هایی که واقعاً در آن تشکیل شده
+    # برآورد می‌شود. اگر فقط اولین بخش مبنا باشد، کلاسی که یک درس ۵۵ نفره
+    # داشته با ظرفیت ۲۵ ساخته می‌شود و precheck آن درس را مسدود می‌کند.
+    room_specs: dict[str, dict] = {}
+    for section in workbook.sections:
+        population = max(1, section.registered)
+        for parsed in section.sessions:
+            spec = room_specs.setdefault(
+                parsed.room_code,
+                {
+                    "name": parsed.room_name,
+                    "type": parsed.room_type,
+                    "max_population": 0,
+                },
+            )
+            spec["max_population"] = max(spec["max_population"], population)
+
+    rooms: dict[str, Classroom] = {}
+    for code, spec in room_specs.items():
+        is_hall = any(word in spec["name"] for word in ("سالن", "آمفی"))
+        floor = 80 if is_hall else 20
+        rooms[code] = Classroom(
+            name=spec["name"],
+            code=code,
+            building="دانشکده علوم انسانی",
+            faculty_id=faculty.id,
+            capacity=max(floor, spec["max_population"] + 5),
+            type=RoomType(spec["type"]),
+            is_active=True,
+        )
+    existing_rooms = {
+        room.code: room for room in (await session.execute(select(Classroom))).scalars().all()
+    }
+    for code, room in rooms.items():
+        if code in existing_rooms:
+            continue
+        session.add(room)
+    await session.commit()
+    rooms = {
+        room.code: room for room in (await session.execute(select(Classroom))).scalars().all()
+    }
+
+    # ── استادان ────────────────────────────────────────────────────────────
+    names = sorted({s.teacher_name for s in workbook.sections if s.teacher_name})
+    existing_teachers = {
+        teacher.name: teacher
+        for teacher in (await session.execute(select(Teacher))).scalars().all()
+    }
+    for index, name in enumerate(names, start=1):
+        if name in existing_teachers:
+            continue
+        teacher = Teacher(
+            name=name,
+            code=f"T{index:04d}",
+            faculty_id=faculty.id,
+            max_sessions_per_week=40,
+            is_active=True,
+        )
+        session.add(teacher)
+    await session.commit()
+    teachers = {
+        teacher.name: teacher
+        for teacher in (await session.execute(select(Teacher))).scalars().all()
+    }
+
+    # ── درس‌ها ─────────────────────────────────────────────────────────────
+    courses: dict[str, Course] = {}
+    for section in workbook.sections:
+        if section.course_code in courses:
+            continue
+        room_types = {s.room_type for s in section.sessions}
+        course_room = (
+            RoomType(room_types.pop()) if len(room_types) == 1 else RoomType.NORMAL
+        )
+        courses[section.course_code] = Course(
+            code=section.course_code,
+            name=section.course_name,
+            units=section.units,
+            units_practical=section.units_practical,
+            required_room_type=course_room,
+            min_population=1,
+            max_population=max(80, section.capacity or section.registered or 1),
+            department=section.department,
+            faculty_id=faculty.id,
+        )
+    existing_courses = {
+        course.code: course for course in (await session.execute(select(Course))).scalars().all()
+    }
+    for code, course in courses.items():
+        if code in existing_courses:
+            continue
+        session.add(course)
+    await session.commit()
+    courses = {
+        course.code: course for course in (await session.execute(select(Course))).scalars().all()
+    }
+
+    # ── پروژه ──────────────────────────────────────────────────────────────
+    name = project_name or f"برنامهٔ نیمسال {term_code} — {workbook.faculty_name}"
+    project = (
+        await session.execute(
+            select(Project).where(Project.name == name, Project.term_id == term.id)
+        )
+    ).scalars().first()
+    if project is None:
+        project = Project(
+            name=name,
+            term_id=term.id,
+            description=(
+                f"ورود آزمایشی از فایل ارائهٔ دروس: {len(workbook.sections)} گروه درس، "
+                f"{len(workbook.departments)} گروه آموزشی."
+            ),
+            is_active=True,
+        )
+        session.add(project)
+        await session.commit()
+        await session.refresh(project)
+
+    if replace:
+        run_ids = [
+            row
+            for row in (
+                await session.execute(
+                    select(SolverRun.run_id).where(SolverRun.project_id == project.id)
+                )
+            ).scalars().all()
+        ]
+        if run_ids:
+            await session.execute(delete(Assignment).where(Assignment.run_id.in_(run_ids)))
+            await session.execute(
+                delete(UnassignedSession).where(UnassignedSession.run_id.in_(run_ids))
+            )
+            await session.execute(delete(SolverRun).where(SolverRun.run_id.in_(run_ids)))
+        await session.execute(delete(Section).where(Section.project_id == project.id))
+        await session.commit()
+
+    created = 0
+    seen: set[str] = set()
+    for parsed in workbook.sections:
+        key = f"{parsed.course_code}_{parsed.section_code}"
+        if key in seen:
+            warnings.append(f"گروه درس تکراری «{key}» فقط یک بار وارد شد.")
+            continue
+        seen.add(key)
+        course = courses[parsed.course_code]
+        teacher = teachers.get(parsed.teacher_name) if parsed.teacher_name else None
+        room_type = None
+        session_rooms = {s.room_type for s in parsed.sessions}
+        if len(session_rooms) == 1 and RoomType.NORMAL.value not in session_rooms:
+            room_type = RoomType(session_rooms.pop())
+
+        current = ""
+        if parsed.sessions:
+            first = parsed.sessions[0]
+            parity = {"odd": "ف", "even": "ز", "both": ""}[first.parity]
+            current = (
+                f"{DAY_NAMES[first.day]} {first.start}-{first.end}"
+                f"{(' ' + parity) if parity else ''} — {first.room_name}"
+            )
+
+        notes = []
+        if current:
+            notes.append(f"زمان فعلی: {current}")
+        if parsed.restrictions:
+            notes.append(f"محدودیت اخذ: {parsed.restrictions[:180]}")
+        if parsed.gender and parsed.gender != "مختلط":
+            notes.append(f"جنسیت: {parsed.gender}")
+        if parsed.registered == 0:
+            notes.append("بدون ثبت‌نام در زمان استخراج")
+        if not parsed.teacher_name:
+            notes.append("استاد در فایل تعیین نشده")
+        if parsed.note:
+            notes.append(parsed.note)
+
+        session.add(
+            Section(
+                project_id=project.id,
+                course_id=course.id,
+                teacher_id=teacher.id if teacher else None,
+                code=parsed.section_code,
+                population=max(1, parsed.registered),
+                meetings_override=parsed.units,
+                required_room_type=room_type,
+                notes=" | ".join(notes)[:900],
+            )
+        )
+        created += 1
+
+    await session.commit()
+
+    links = []
+    for parsed in workbook.sections:
+        if not parsed.teacher_name:
+            continue
+        teacher = teachers.get(parsed.teacher_name)
+        course = courses.get(parsed.course_code)
+        if teacher and course:
+            links.append((teacher.id, course.id))
+    existing_links = {
+        (row.teacher_id, row.course_id)
+        for row in (await session.execute(select(TeacherCourse))).scalars().all()
+    }
+    for teacher_id, course_id in sorted(set(links)):
+        if (teacher_id, course_id) in existing_links:
+            continue
+        session.add(TeacherCourse(teacher_id=teacher_id, course_id=course_id))
+    await session.commit()
+
+    return ImportResult(
+        project_id=project.id,
+        project_name=project.name,
+        term_code=term_code,
+        faculty=faculty.name,
+        departments=len(workbook.departments),
+        courses=len(courses),
+        sections=created,
+        teachers=len(names),
+        rooms=len(rooms),
+        warnings=warnings,
+    )

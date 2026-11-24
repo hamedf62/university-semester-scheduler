@@ -14,6 +14,7 @@ class CourseRead(ORMModel):
     required_room_type: str
     min_population: int
     max_population: int
+    department: str = ""
     faculty_id: Optional[int] = None
 
 
@@ -25,6 +26,7 @@ class CourseWrite(BaseModel):
     required_room_type: str = "normal"
     min_population: int = 5
     max_population: int = 80
+    department: str = ""
     faculty_id: Optional[int] = None
 
 

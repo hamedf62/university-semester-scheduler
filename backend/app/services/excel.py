@@ -12,6 +12,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from app.utils.jalali import to_jalali
+from app.solver.metrics import normalise_goal_values
 
 HEADER_FILL = PatternFill("solid", fgColor="1F4E79")
 HEADER_FONT = Font(name="Vazirmatn", bold=True, color="FFFFFF", size=11)
@@ -180,6 +181,7 @@ def build_workbook(report, run_meta, generated_at=None) -> bytes:
     )
 
     goals = run_meta.get("goals", [])
+    goals = normalise_goal_values(list(goals), int((run_meta.get("metrics") or {}).get("weeks") or 1))
     _write_sheet(
         workbook,
         "اهداف",
@@ -204,7 +206,7 @@ def build_workbook(report, run_meta, generated_at=None) -> bytes:
             ["کل جلسات", metrics.get("total_sessions", 0)],
             ["جلسات زمان‌بندی‌شده", metrics.get("scheduled_sessions", 0)],
             ["جلسات تخصیص‌نیافته", metrics.get("unassigned_sessions", 0)],
-            ["بیکاری استاد (ساعت، چرخه دو هفته)", metrics.get("teacher_gap_hours", 0)],
+            ["بیکاری استاد (ساعت در هفته)", metrics.get("teacher_gap_hours", 0)],
             ["روزهای حضور استاد", metrics.get("teacher_presence_days", 0)],
             ["بیکاری دانشجو (ساعت-نفر)", metrics.get("student_gap_hours", 0)],
             ["روزهای حضور دانشجو", metrics.get("student_presence_days", 0)],

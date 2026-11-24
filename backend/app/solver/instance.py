@@ -1,6 +1,7 @@
 """ورودی خالص حل‌کننده. هیچ وابستگی‌ای به دیتابیس یا وب ندارد."""
 
 from dataclasses import dataclass, field
+from functools import cached_property
 
 
 @dataclass(frozen=True)
@@ -51,17 +52,63 @@ class Instance:
     max_sessions_per_day_per_section: int = 1
     noon_ordinal: int = 2
 
+    # ── ایندکس‌های مشتق‌شده ─────────────────────────────────────────────
+    # روی دادهٔ واقعی (۱٬۴۱۱ جلسه، ۲۸۹ استاد) پیمایش کامل `meetings` در هر
+    # (استاد × بازه × هفته) حدود ۳۰ میلیون گام می‌شد و ساخت سطح دوم را از
+    # بودجهٔ زمانی بیرون می‌انداخت. این ایندکس‌ها یک بار ساخته می‌شوند و
+    # مدل/اهداف از آن‌ها می‌خوانند.
+    @cached_property
+    def slots_by_id(self) -> dict:
+        return {slot.id: slot for slot in self.slots}
+
+    @cached_property
+    def slots_by_day(self) -> dict:
+        out: dict[int, list] = {}
+        for slot in self.slots:
+            out.setdefault(slot.day, []).append(slot)
+        for values in out.values():
+            values.sort(key=lambda s: s.ordinal)
+        return out
+
+    @cached_property
+    def meetings_by_section(self) -> dict:
+        out: dict[int, list] = {}
+        for meeting in self.meetings:
+            out.setdefault(meeting.section_id, []).append(meeting)
+        for values in out.values():
+            values.sort(key=lambda m: m.meeting_index)
+        return out
+
+    @cached_property
+    def meetings_by_teacher(self) -> dict:
+        out: dict[int | None, list] = {}
+        for meeting in self.meetings:
+            out.setdefault(meeting.teacher_id, []).append(meeting)
+        return out
+
+    @cached_property
+    def meetings_by_group(self) -> dict:
+        out: dict[int, list] = {}
+        for meeting in self.meetings:
+            for group_id in meeting.group_ids:
+                out.setdefault(group_id, []).append(meeting)
+        return out
+
+    @cached_property
+    def meetings_by_kind(self) -> dict:
+        out: dict[str, list] = {}
+        for meeting in self.meetings:
+            out.setdefault(meeting.room_kind, []).append(meeting)
+        return out
+
     def slots_in_day(self, day):
-        return [s for s in self.slots if s.day == day]
+        return self.slots_by_day.get(day, [])
 
     def slot_by_id(self, sid):
-        for s in self.slots:
-            if s.id == sid:
-                return s
-        raise KeyError(sid)
+        return self.slots_by_id[sid]
 
     def meetings_of_section(self, sid):
-        return [m for m in self.meetings if m.section_id == sid]
+        return self.meetings_by_section.get(sid, [])
 
     @property
     def days(self):

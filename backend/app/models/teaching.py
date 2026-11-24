@@ -18,6 +18,9 @@ class Course(SQLModel, table=True):
     required_room_type: RoomType = Field(default=RoomType.NORMAL)
     min_population: int = Field(default=5, ge=1)
     max_population: int = Field(default=80, ge=1)
+    #: گروه آموزشیِ ارائه‌دهنده (مدیریت، مشاوره، ...). در فایل گلستان ستون
+    #: «گروه آموزشي درس» است و محور اصلی فیلتر و نمای هفتگی گروه‌ها.
+    department: str = Field(default="", index=True)
     faculty_id: Optional[int] = Field(default=None, foreign_key="faculty.id")
 
 

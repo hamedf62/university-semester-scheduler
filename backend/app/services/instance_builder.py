@@ -103,7 +103,7 @@ async def build_instance(session: AsyncSession, project_id: int) -> Instance:
                     population=section.population,
                     group_ids=group_ids,
                     group_names=tuple(g.name for g in group_list),
-                    allowed_slots=tuple(allowed_slots),
+                    allowed_slots=tuple(dict.fromkeys(allowed_slots)),
                     weeks=tuple(meet_weeks),
                     degree=degree,
                 )

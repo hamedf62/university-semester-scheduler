@@ -101,6 +101,10 @@ async def build_report(session: AsyncSession, run_id: str) -> dict:
                 "course_code": course.code if course else "",
                 "course_name": course.name if course else "",
                 "units": course.units if course else 0,
+                "course_id": course.id if course else None,
+                "section_id": section.id,
+                "department": course.department if course else "",
+                "notes": section.notes,
                 "section_code": section.code,
                 "teacher_name": teacher.name if teacher else "",
                 "group_names": "، ".join(groups[g].name for g in gids if g in groups),
@@ -138,11 +142,19 @@ async def build_report(session: AsyncSession, run_id: str) -> dict:
     by_teacher = {}
     by_group = {}
     by_room = {}
+    by_department = {}
     for item in schedule:
-        by_teacher.setdefault(item["teacher_name"] or "—", []).append(item)
+        by_teacher.setdefault(item["teacher_name"] or "بدون استاد", []).append(item)
+        by_department.setdefault(item["department"] or "—", []).append(item)
         for name in (item["group_names"] or "—").split("، "):
             by_group.setdefault(name or "—", []).append(item)
         by_room.setdefault(item["room_name"] or "—", []).append(item)
+
+    per_day = {day: 0 for day in DAY_NAMES}
+    per_ordinal = {ordinal: 0 for ordinal in range(6)}
+    for item in schedule:
+        per_day[item["day_name"]] += 1
+        per_ordinal[item["ordinal"]] = per_ordinal.get(item["ordinal"], 0) + 1
 
     return {
         "run_id": run_id,
@@ -151,4 +163,14 @@ async def build_report(session: AsyncSession, run_id: str) -> dict:
         "by_teacher": by_teacher,
         "by_group": by_group,
         "by_room": by_room,
+        "by_department": by_department,
+        "summary": {
+            "sessions": len(schedule),
+            "unassigned": len(unassigned_rows),
+            "teachers": len([name for name in by_teacher if name != "—"]),
+            "rooms_used": len([name for name in by_room if name != "—"]),
+            "departments": len([name for name in by_department if name != "—"]),
+            "per_day": per_day,
+            "per_ordinal": per_ordinal,
+        },
     }

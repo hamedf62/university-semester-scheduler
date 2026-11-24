@@ -41,7 +41,9 @@ def test_chain_stops_after_a_timed_out_level():
         first = timed_out[0]
         # بعد از نخستین timeout هیچ سطحی نباید «optimal»/«feasible» باشد
         assert all(s in ("skipped", "timeout") for s in statuses[first + 1 :]), statuses
-        assert "skipped" in statuses[first + 1 :], statuses
+        # اگر سطحِ ناموفق آخرین سطح نباشد، سطوح بعدی باید «skipped» باشند
+        if first < len(statuses) - 1:
+            assert "skipped" in statuses[first + 1 :], statuses
 
 
 def test_all_levels_reported_exactly_once():

@@ -57,14 +57,17 @@ async def project_precheck(project_id: int, session: AsyncSession = Depends(get_
     from app.solver.validate import validate
 
     instance = await build_instance(session, project_id)
+    problems = validate(instance)
+    problems.sort(key=lambda p: (p.severity != "blocking", -p.count))
     return [
         {
             "severity": p.severity,
             "code": p.code,
             "message": p.message,
             "section_id": p.section_id,
+            "count": p.count,
         }
-        for p in validate(instance)
+        for p in problems
     ]
 
 

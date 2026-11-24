@@ -12,13 +12,25 @@ from sqlmodel import delete, desc, select
 from app.db import engine, get_session
 from app.models import Assignment, Section, SolverRun, UnassignedSession
 from app.services.instance_builder import build_instance
-from app.solver.metrics import compute_metrics
+from app.solver.goals import goal_value
+from app.solver.metrics import compute_metrics, normalise_goal_values
 from app.solver.rooms import assign_rooms
 from app.solver.solve import SolveConfig, solve_lexicographic
 from app.solver.validate import blocking_count, validate
 
 router = APIRouter(prefix="/runs", tags=["Runs"])
 _progress: dict[str, dict] = {}
+
+
+def _final_goal_value(instance, achievement, placements):
+    """مقدار هدف را روی برنامهٔ نهایی حساب می‌کند، نه لحظهٔ حل آن سطح."""
+    try:
+        value = goal_value(instance, achievement.name, placements)
+    except Exception:
+        return achievement.value
+    if value is None:
+        return achievement.value
+    return value if isinstance(value, float) else int(value)
 
 
 class RunRequest(BaseModel):
@@ -83,6 +95,7 @@ async def run_status(run_id: str, session: AsyncSession = Depends(get_session)):
         "progress": row.progress,
         "stage": row.stage,
         "error": row.message,
+        "level": row.stage,
     }
 
 
@@ -95,7 +108,9 @@ async def run_goals(run_id: str, session: AsyncSession = Depends(get_session)):
     )
     if row is None:
         raise HTTPException(404, "run not found")
-    return {"goals": json.loads(row.goal_json or "[]"), "metrics": json.loads(row.metrics_json or "{}")}
+    goals = json.loads(row.goal_json or "[]")
+    metrics = json.loads(row.metrics_json or "{}")
+    return {"goals": normalise_goal_values(goals, int(metrics.get("weeks") or 1)), "metrics": metrics}
 
 
 @router.get("/{run_id}/assignments")
@@ -153,7 +168,7 @@ async def _execute_run(run_id: str, payload: RunRequest) -> None:
             )
             progress({"stage": "rooms", "level": "assign_rooms", "level_index": 7, "levels_total": 7})
             room_assignments = assign_rooms(instance, result.placements)
-            metrics = compute_metrics(instance, result.placements)
+            metrics = compute_metrics(instance, result.placements, room_assignments)
 
             await session.execute(delete(Assignment).where(Assignment.run_id == run_id))
             await session.execute(
@@ -188,7 +203,16 @@ async def _execute_run(run_id: str, payload: RunRequest) -> None:
             row.progress = 1.0
             row.finished_at = datetime.now(timezone.utc)
             row.goal_json = json.dumps(
-                [{"name": a.name, "value": a.value, "status": a.status} for a in result.achievements],
+                [
+                    {
+                        "name": a.name,
+                        # مقدار نهاییِ همان برنامه بازمحاسبه می‌شود؛ سطح‌های بعدی
+                        # می‌توانند یک هدف را بهتر کنند و عددِ لحظهٔ حل گمراه‌کننده است.
+                        "value": _final_goal_value(instance, a, result.placements),
+                        "status": a.status,
+                    }
+                    for a in result.achievements
+                ],
                 allow_nan=False,
                 ensure_ascii=False,
             )

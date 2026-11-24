@@ -41,7 +41,106 @@ async def _group_ids(session: AsyncSession, section_id: int) -> List[int]:
 async def list_sections(project_id: int, session: AsyncSession = Depends(get_session)):
     stmt = select(Section).where(Section.project_id == project_id).order_by(Section.id)
     sections = (await session.execute(stmt)).scalars().all()
-    return [_to_read(s, await _group_ids(session, s.id)) for s in sections]
+    # یک پرسش به‌جای یکی به‌ازای هر بخش: با ۱۱۱۸ بخش، نسخهٔ تنبل ۱۱۱۸
+    # رفت‌وبرگشت دیتابیس داشت و صفحهٔ پروژه چند ثانیه معطل می‌شد.
+    group_rows = (
+        await session.execute(
+            select(SectionGroup.section_id, SectionGroup.group_id).where(
+                SectionGroup.section_id.in_([s.id for s in sections])
+            )
+        )
+    ).all()
+    groups: dict[int, List[int]] = {}
+    for section_id, group_id in group_rows:
+        groups.setdefault(section_id, []).append(group_id)
+    return [_to_read(s, groups.get(s.id, [])) for s in sections]
+
+
+_PARITY_FA = {"both": "هر دو هفته", "odd": "فرد", "even": "زوج"}
+
+
+@router.get("/view")
+async def sections_view(
+    project_id: int,
+    q: str = "",
+    department: str = "",
+    page: int = 1,
+    size: int = 50,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """فهرست صفحه‌بندی‌شدهٔ بخش‌ها همراه نام درس/استاد و گروه آموزشی.
+
+    صفحهٔ پروژه باید ۱۱۱۸ بخش را با جستجو و فیلتر گروه آموزشی نشان دهد؛
+    فهرست خام `SectionRead` نام درس و استاد را ندارد و کلاینت مجبور می‌شد
+    چند هزار رکورد را برای ساخت نقشه‌ها بگیرد.
+    """
+    from sqlalchemy import func, or_
+
+    from app.models import Course, Teacher
+
+    conditions = [Section.project_id == project_id]
+    if department:
+        conditions.append(Course.department == department)
+    needle = q.strip()
+    if needle:
+        conditions.append(
+            or_(
+                Course.name.contains(needle),
+                Course.code.contains(needle),
+                Section.code.contains(needle),
+            )
+        )
+
+    base = select(Section, Course).join(Course, Course.id == Section.course_id).where(*conditions)
+    total = (
+        await session.execute(
+            select(func.count()).select_from(Section).join(Course, Course.id == Section.course_id).where(*conditions)
+        )
+    ).scalar_one()
+
+    rows = (
+        await session.execute(
+            base.order_by(Course.department, Course.code, Section.code)
+            .offset(max(0, page - 1) * size)
+            .limit(size)
+        )
+    ).all()
+
+    teacher_ids = {section.teacher_id for section, _ in rows if section.teacher_id}
+    names: dict[int, str] = {}
+    if teacher_ids:
+        names = {
+            teacher.id: teacher.name
+            for teacher in (
+                await session.execute(select(Teacher).where(Teacher.id.in_(teacher_ids)))
+            )
+            .scalars()
+            .all()
+        }
+
+    items = []
+    for section, course in rows:
+        units = course.units or 2
+        meetings = section.meetings_override or (units // 2 + units % 2)
+        items.append(
+            {
+                "id": section.id,
+                "code": section.code,
+                "course_code": course.code,
+                "course_name": course.name,
+                "units": units,
+                "degree": "—",
+                "department": course.department,
+                "teacher_id": section.teacher_id,
+                "teacher_name": names.get(section.teacher_id or 0, ""),
+                "population": section.population,
+                "meetings": meetings,
+                "week_parity": _PARITY_FA.get(getattr(section.week_parity, "value", str(section.week_parity)), ""),
+                "required_room_type": section.required_room_type,
+                "notes": section.notes,
+            }
+        )
+    return {"items": items, "total": total, "page": page, "size": size}
 
 
 @router.post("", response_model=SectionRead, status_code=201)

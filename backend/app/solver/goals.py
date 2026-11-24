@@ -40,14 +40,28 @@ def _presence(model, name, terms):
     return _or_var(model, name, terms)
 
 
-def _busy_maps(model, instance, bundle, day_slots, week, predicate, tag, slots_by_id):
+def _vars_by_slot(meetings, day_slots, x):
+    """(weeks, var) هر جلسه را به بازهٔ روزش نسبت می‌دهد.
+
+    یک بار برای هر (استاد/گروه، روز) ساخته می‌شود تا سطح‌های هدف روی دادهٔ
+    واقعی به پیمایش کامل جلسات × بازه × هفته نیاز نداشته باشند.
+    """
+    day_ids = {slot.id for slot in day_slots}
+    per_slot: dict[int, list] = {slot.id: [] for slot in day_slots}
+    for meeting in meetings:
+        for slot_id in meeting.allowed_slots:
+            if slot_id not in day_ids:
+                continue
+            var = x.get((meeting.key, slot_id))
+            if var is not None:
+                per_slot[slot_id].append((meeting.weeks, var))
+    return per_slot
+
+
+def _busy_maps(model, per_slot, day_slots, week, tag):
     busy = {}
     for slot in day_slots:
-        terms = [
-            bundle.x[(m.key, slot.id)]
-            for m in instance.meetings
-            if week in m.weeks and (m.key, slot.id) in bundle.x and predicate(m)
-        ]
+        terms = [var for weeks, var in per_slot.get(slot.id, ()) if week in weeks]
         v = model.NewBoolVar(f"busy_{tag}_{slot.id}_{week}")
         if terms:
             model.Add(v == sum(terms))
@@ -57,7 +71,7 @@ def _busy_maps(model, instance, bundle, day_slots, week, predicate, tag, slots_b
     return busy
 
 
-def _gap_terms(model, instance, busy, day_slots, week, tag):
+def _gap_terms(model, busy, day_slots, tag):
     """(weight, idle_var) برای بازه‌های خالی میان اولین و آخرین کلاس.
 
     گرید کامل روز استفاده می‌شود، نه فقط بازه‌های مجاز؛ وگرنه بازهٔ خالیِ
@@ -87,10 +101,8 @@ def add_goal(instance: Instance, bundle: ModelBundle, name: str) -> cp_model.Lin
     سطح اول را از بودجهٔ زمانی بیرون می‌اندازند.
     """
     model = bundle.model
-    slots_by_id = {slot.id: slot for slot in instance.slots}
-    days = instance.days
-    group_ids = sorted({gid for m in instance.meetings for gid in m.group_ids})
-    teacher_ids = sorted({m.teacher_id for m in instance.meetings if m.teacher_id})
+    x = bundle.x
+    slots_by_id = instance.slots_by_id
 
     if name == "unassigned":
         return sum(bundle.unassigned.values())
@@ -98,19 +110,21 @@ def add_goal(instance: Instance, bundle: ModelBundle, name: str) -> cp_model.Lin
     if name == "noon":
         noon_slots = {s.id for s in instance.slots if s.ordinal == instance.noon_ordinal}
         total = [
-            bundle.x[(m.key, slot_id)]
-            for m in instance.meetings
-            for slot_id in m.allowed_slots
-            if slot_id in noon_slots and (m.key, slot_id) in bundle.x
+            var
+            for meeting in instance.meetings
+            for slot_id in meeting.allowed_slots
+            if slot_id in noon_slots
+            for var in (x.get((meeting.key, slot_id)),)
+            if var is not None
         ]
         return sum(total) if total else 0
 
     if name == "slot_preference":
         total = []
-        for m in instance.meetings:
-            penalty = DEGREE_SLOT_PENALTY.get(m.degree, DEGREE_SLOT_PENALTY["bachelor"])
-            for slot_id in m.allowed_slots:
-                var = bundle.x.get((m.key, slot_id))
+        for meeting in instance.meetings:
+            penalty = DEGREE_SLOT_PENALTY.get(meeting.degree, DEGREE_SLOT_PENALTY["bachelor"])
+            for slot_id in meeting.allowed_slots:
+                var = x.get((meeting.key, slot_id))
                 if var is None:
                     continue
                 weight = penalty.get(slots_by_id[slot_id].ordinal, 5)
@@ -120,71 +134,67 @@ def add_goal(instance: Instance, bundle: ModelBundle, name: str) -> cp_model.Lin
 
     if name == "teacher_gap":
         total = []
-        for teacher_id in teacher_ids:
-            for day in days:
-                day_slots = [s for s in instance.slots if s.day == day]
+        for teacher_id, meetings in instance.meetings_by_teacher.items():
+            if teacher_id is None:
+                continue
+            for day, day_slots in instance.slots_by_day.items():
+                per_slot = _vars_by_slot(meetings, day_slots, x)
                 for week in instance.weeks:
-                    busy = _busy_maps(
-                        model, instance, bundle, day_slots, week,
-                        lambda m, t=teacher_id: m.teacher_id == t,
-                        f"t{teacher_id}_{day}_{week}", slots_by_id,
-                    )
-                    for weight, idle in _gap_terms(
-                        model, instance, busy, day_slots, week, f"tg{teacher_id}_{day}_{week}"
-                    ):
+                    tag = f"t{teacher_id}_{day}_{week}"
+                    busy = _busy_maps(model, per_slot, day_slots, week, tag)
+                    for weight, idle in _gap_terms(model, busy, day_slots, f"tg{tag}"):
                         total.append(weight * idle)
         return sum(total) if total else 0
 
     if name == "student_days":
         total = []
-        for group_id in group_ids:
+        for group_id, meetings in instance.meetings_by_group.items():
             population = instance.group_population.get(group_id, 1)
-            for day in days:
+            for day, day_slots in instance.slots_by_day.items():
+                per_slot = _vars_by_slot(meetings, day_slots, x)
                 per_week = []
                 for week in instance.weeks:
                     terms = [
-                        bundle.x[(m.key, slot_id)]
-                        for m in instance.meetings
-                        if group_id in m.group_ids and week in m.weeks
-                        for slot_id in m.allowed_slots
-                        if slots_by_id[slot_id].day == day and (m.key, slot_id) in bundle.x
+                        var
+                        for slot in day_slots
+                        for weeks, var in per_slot.get(slot.id, ())
+                        if week in weeks
                     ]
                     if terms:
-                        per_week.append(_presence(model, f"gp_{group_id}_{day}_{week}", terms))
+                        per_week.append(
+                            _presence(model, f"gp_{group_id}_{day}_{week}", terms)
+                        )
                 if per_week:
                     total.append(population * _presence(model, f"gd_{group_id}_{day}", per_week))
         return sum(total) if total else 0
 
     if name == "student_gap":
         total = []
-        for group_id in group_ids:
+        for group_id, meetings in instance.meetings_by_group.items():
             population = instance.group_population.get(group_id, 1)
-            for day in days:
-                day_slots = [s for s in instance.slots if s.day == day]
+            for day, day_slots in instance.slots_by_day.items():
+                per_slot = _vars_by_slot(meetings, day_slots, x)
                 for week in instance.weeks:
-                    busy = _busy_maps(
-                        model, instance, bundle, day_slots, week,
-                        lambda m, g=group_id: g in m.group_ids,
-                        f"g{group_id}_{day}_{week}", slots_by_id,
-                    )
-                    for weight, idle in _gap_terms(
-                        model, instance, busy, day_slots, week, f"sg{group_id}_{day}_{week}"
-                    ):
+                    tag = f"g{group_id}_{day}_{week}"
+                    busy = _busy_maps(model, per_slot, day_slots, week, tag)
+                    for weight, idle in _gap_terms(model, busy, day_slots, f"sg{tag}"):
                         total.append(population * weight * idle)
         return sum(total) if total else 0
 
     if name == "teacher_days":
         total = []
-        for teacher_id in teacher_ids:
-            for day in days:
+        for teacher_id, meetings in instance.meetings_by_teacher.items():
+            if teacher_id is None:
+                continue
+            for day, day_slots in instance.slots_by_day.items():
+                per_slot = _vars_by_slot(meetings, day_slots, x)
                 per_week = []
                 for week in instance.weeks:
                     terms = [
-                        bundle.x[(m.key, slot_id)]
-                        for m in instance.meetings
-                        if m.teacher_id == teacher_id and week in m.weeks
-                        for slot_id in m.allowed_slots
-                        if slots_by_id[slot_id].day == day and (m.key, slot_id) in bundle.x
+                        var
+                        for slot in day_slots
+                        for weeks, var in per_slot.get(slot.id, ())
+                        if week in weeks
                     ]
                     if terms:
                         per_week.append(_presence(model, f"tp_{teacher_id}_{day}_{week}", terms))
@@ -200,3 +210,86 @@ def add_goals(instance: Instance, bundle: ModelBundle, enabled: list[str] | None
     enabled = enabled or DEFAULT_ORDER
     for name in enabled:
         bundle.goals.append((name, add_goal(instance, bundle, name)))
+
+
+def goal_value(instance: Instance, name: str, placements: dict[str, int]) -> int:
+    """مقدار هر سطح برای یک تخصیص مشخص، بدون مدل CP-SAT.
+
+    سه کاربرد دارد: مبنای قید «از این بدتر نشو» پیش از هر سطح، تست
+    هم‌خوانی فرمول مدل با فرمول پایتون، و گزارش بدون حل دوباره.
+    """
+    if name == "unassigned":
+        return sum(1 for meeting in instance.meetings if meeting.key not in placements)
+
+    if name == "noon":
+        return sum(
+            1
+            for slot_id in placements.values()
+            if instance.slots_by_id[slot_id].ordinal == instance.noon_ordinal
+        )
+
+    if name == "slot_preference":
+        total = 0
+        for meeting in instance.meetings:
+            slot_id = placements.get(meeting.key)
+            if slot_id is None:
+                continue
+            penalty = DEGREE_SLOT_PENALTY.get(meeting.degree, DEGREE_SLOT_PENALTY["bachelor"])
+            total += penalty.get(instance.slots_by_id[slot_id].ordinal, 5)
+        return total
+
+    if name in ("teacher_gap", "student_gap"):
+        if name == "teacher_gap":
+            scopes = [
+                (meetings, 1) for key, meetings in instance.meetings_by_teacher.items() if key is not None
+            ]
+        else:
+            scopes = [
+                (meetings, instance.group_population.get(key, 1))
+                for key, meetings in instance.meetings_by_group.items()
+            ]
+        total = 0
+        for meetings, population in scopes:
+            total += population * _gap_value(instance, meetings, placements)
+        return total
+
+    if name in ("teacher_days", "student_days"):
+        if name == "teacher_days":
+            scopes = [
+                (meetings, 1) for key, meetings in instance.meetings_by_teacher.items() if key is not None
+            ]
+        else:
+            scopes = [
+                (meetings, instance.group_population.get(key, 1))
+                for key, meetings in instance.meetings_by_group.items()
+            ]
+        total = 0
+        for meetings, population in scopes:
+            days = set()
+            for meeting in meetings:
+                slot_id = placements.get(meeting.key)
+                if slot_id is not None:
+                    days.add(instance.slots_by_id[slot_id].day)
+            total += population * len(days)
+        return total
+
+    raise ValueError(f"هدف ناشناخته: {name}")
+
+
+def _gap_value(instance: Instance, meetings, placements: dict[str, int]) -> int:
+    """مجموع وزن بازه‌های خالی میان اولین و آخرین کلاس هر روز/هفته."""
+    ordinals_by_day: dict[tuple[int, int], set[int]] = {}
+    weight = {slot.ordinal: slot.weight for slot in instance.slots}
+    for meeting in meetings:
+        slot_id = placements.get(meeting.key)
+        if slot_id is None:
+            continue
+        slot = instance.slots_by_id[slot_id]
+        for week in meeting.weeks:
+            ordinals_by_day.setdefault((slot.day, week), set()).add(slot.ordinal)
+    total = 0
+    for ordinals in ordinals_by_day.values():
+        for ordinal in range(min(ordinals) + 1, max(ordinals)):
+            if ordinal not in ordinals:
+                total += weight.get(ordinal, 1)
+    return total
