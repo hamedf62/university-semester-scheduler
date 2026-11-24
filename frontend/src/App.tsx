@@ -15,6 +15,13 @@ const links = [
   { to: "/catalog", label: "دروس و منابع" }
 ];
 
+const ROLE_LABELS: Record<string, string> = {
+  scheduler: "مدیر برنامه‌ریزی",
+  department_expert: "کارشناس گروه",
+  education_admin: "مدیر آموزش",
+  viewer: "بازدیدکننده"
+};
+
 export function App() {
   const me = useQuery({ queryKey: ["me"], queryFn: api.me, retry: false });
 
@@ -27,8 +34,14 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-base-200">
-      <header className="navbar bg-primary text-primary-content px-6 sticky top-0 z-30">
-        <span className="text-lg font-bold">سامانه برنامه‌ریزی ترمی دانشگاه</span>
+      <header className="navbar bg-primary text-primary-content px-6 sticky top-0 z-30 shadow-md">
+        <div className="flex items-center gap-2">
+          <span className="grid place-items-center w-8 h-8 rounded-lg bg-primary-content/15 text-lg">📅</span>
+          <div className="leading-tight">
+            <div className="text-base font-bold">سامانهٔ برنامه‌ریزی ترمی</div>
+            <div className="text-[11px] opacity-75">بهینه‌سازی با هدف‌های سلسله‌مراتبی</div>
+          </div>
+        </div>
         <nav className="flex gap-1 mr-8">
           {links.map((link) => (
             <NavLink
@@ -43,7 +56,14 @@ export function App() {
           ))}
         </nav>
         <div className="flex-1" />
-        <span className="text-sm opacity-80 ml-3">{me.data.display_name}</span>
+        <div className="flex items-center gap-2 ml-3">
+          <span className="text-sm opacity-90">{me.data.display_name}</span>
+          {ROLE_LABELS[me.data.role] && ROLE_LABELS[me.data.role] !== me.data.display_name && (
+            <span className="badge badge-sm badge-outline text-primary-content border-primary-content/40">
+              {ROLE_LABELS[me.data.role]}
+            </span>
+          )}
+        </div>
         <button
           className="btn btn-sm btn-ghost text-primary-content"
           onClick={async () => {

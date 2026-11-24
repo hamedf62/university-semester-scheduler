@@ -1,4 +1,5 @@
-export const API_BASE = import.meta.env.VITE_API_BASE ?? "/api";
+export const API_BASE =
+  import.meta.env.VITE_API_BASE ?? `${import.meta.env.BASE_URL}api`.replace(/\/{2,}/g, "/");
 
 export interface Page<T> {
   items: T[];
@@ -63,6 +64,11 @@ export interface ScheduleRow {
   course_code: string; course_name: string; section_code: string; teacher_name: string;
   group_names: string; room_name: string; room_capacity: number; population: number;
   meeting_index: number; weeks: number[]; week_parity: string;
+  course_id?: number; section_id?: number; department?: string; notes?: string;
+}
+export interface ReportSummary {
+  sessions: number; unassigned: number; teachers: number; rooms_used: number;
+  departments: number; per_day: Record<string, number>; per_ordinal: Record<string, number>;
 }
 export interface Report {
   run_id: string; schedule: ScheduleRow[];
@@ -70,6 +76,18 @@ export interface Report {
   by_teacher: Record<string, ScheduleRow[]>;
   by_group: Record<string, ScheduleRow[]>;
   by_room: Record<string, ScheduleRow[]>;
+  by_department?: Record<string, ScheduleRow[]>;
+  summary?: ReportSummary;
+}
+export interface RunSummary {
+  run_id: string; status: string; metrics: Partial<Metrics>;
+  started_at: string | null; finished_at: string | null;
+}
+export interface SectionRow {
+  id: number; code: string; course_code: string; course_name: string; units: number;
+  degree: string; department: string; teacher_id: number | null; teacher_name: string;
+  population: number; meetings: number; week_parity: string;
+  required_room_type: string | null; notes: string;
 }
 export interface RunStatus { status: string; progress: number; stage: string; error?: string; level?: string }
 export interface PrecheckItem { severity: string; code: string; message: string; section_id: number | null }
@@ -160,6 +178,21 @@ export const api = {
       method: "POST", body: JSON.stringify({ project_id: projectId })
     }),
   precheck: (projectId: number) => request<PrecheckItem[]>(`/projects/${projectId}/precheck`),
+  latestRun: (projectId: number) =>
+    request<{ run_id: string; metrics: Metrics; finished_at: string | null } | null>(
+      `/projects/${projectId}/latest-run`
+    ),
+  runs: (projectId: number) => request<RunSummary[]>(`/runs/by-project/${projectId}`),
+  sectionsView: (projectId: number, params: { q?: string; department?: string; page?: number; size?: number } = {}) => {
+    const query = new URLSearchParams({ project_id: String(projectId) });
+    if (params.q) query.set("q", params.q);
+    if (params.department) query.set("department", params.department);
+    query.set("page", String(params.page ?? 1));
+    query.set("size", String(params.size ?? 50));
+    return request<{ items: SectionRow[]; total: number; page: number; size: number }>(
+      `/sections/view?${query.toString()}`
+    );
+  },
   startRun: (projectId: number, body: Record<string, unknown> = {}) =>
     request<{ run_id: string }>("/runs", {
       method: "POST", body: JSON.stringify({ project_id: projectId, ...body })

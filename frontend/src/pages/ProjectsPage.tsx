@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, type Project, type Term } from "../lib/api";
+import { fa } from "../lib/format";
 
 export function ProjectsPage() {
   const queryClient = useQueryClient();
@@ -9,7 +10,6 @@ export function ProjectsPage() {
   const [termId, setTermId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // /projects فهرست ساده برمی‌گرداند، نه صفحه‌بندی‌شده
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const terms = useQuery({ queryKey: ["terms"], queryFn: api.terms });
 
@@ -31,22 +31,34 @@ export function ProjectsPage() {
   };
 
   const rows: Project[] = projects.data ?? [];
-  const termById = new Map<number, Term>((terms.data ?? []).map((t) => [t.id, t]));
+  const termById = new Map<number, Term>((terms.data ?? []).map((term) => [term.id, term]));
 
   return (
     <section className="space-y-6">
       <div className="flex items-end justify-between flex-wrap gap-4">
-        <h1 className="text-2xl font-bold">پروژه‌های برنامه‌ریزی</h1>
+        <div>
+          <h1 className="text-2xl font-bold">پروژه‌های برنامه‌ریزی</h1>
+          <p className="text-sm text-base-content/60">
+            هر پروژه یک نیمسال و یک مجموعهٔ دادهٔ آموزشی است؛ وارد شوید تا برنامه بسازید و ببینید.
+          </p>
+        </div>
         <div className="flex gap-2 items-end">
           <label className="form-control w-56">
             <span className="label-text mb-1">نام پروژه</span>
-            <input className="input input-bordered input-sm" value={name}
-                   onChange={(e) => setName(e.target.value)} placeholder="برنامه نیمسال ۱۴۰۴-۱" />
+            <input
+              className="input input-bordered input-sm"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="برنامه نیمسال ۱۴۰۵-۱"
+            />
           </label>
-          <label className="form-control w-56">
+          <label className="form-control w-40">
             <span className="label-text mb-1">نیمسال</span>
-            <select className="select select-bordered select-sm" value={termId ?? ""}
-                    onChange={(e) => setTermId(e.target.value ? Number(e.target.value) : null)}>
+            <select
+              className="select select-bordered select-sm"
+              value={termId ?? ""}
+              onChange={(event) => setTermId(event.target.value ? Number(event.target.value) : null)}
+            >
               <option value="">انتخاب کنید</option>
               {(terms.data ?? []).map((term) => (
                 <option key={term.id} value={term.id}>{term.code}</option>
@@ -59,27 +71,15 @@ export function ProjectsPage() {
         </div>
       </div>
 
-      {error && <p className="text-error">{error}</p>}
+      {error && <p className="text-error text-sm">{error}</p>}
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {rows.map((project) => (
-          <div key={project.id} className="card bg-base-100 shadow p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="font-bold">{project.name}</h2>
-              <span className="badge badge-outline">
-                {termById.get(project.term_id)?.code ?? project.term_id}
-              </span>
-            </div>
-            <p className="text-sm text-base-content/60 min-h-5">{project.description || "—"}</p>
-            <div className="flex gap-2 flex-wrap">
-              <Link className="btn btn-sm btn-primary" to={`/projects/${project.id}/setup`}>
-                پیش‌نیازها
-              </Link>
-              <Link className="btn btn-sm btn-outline" to={`/projects/${project.id}`}>
-                بخش‌ها و اجرا
-              </Link>
-            </div>
-          </div>
+          <ProjectCard
+            key={project.id}
+            project={project}
+            termCode={termById.get(project.term_id)?.code ?? String(project.term_id)}
+          />
         ))}
         {projects.isSuccess && rows.length === 0 && (
           <div className="col-span-full card bg-base-100 shadow p-10 text-center text-base-content/60">
@@ -88,5 +88,47 @@ export function ProjectsPage() {
         )}
       </div>
     </section>
+  );
+}
+
+function ProjectCard({ project, termCode }: { project: Project; termCode: string }) {
+  const latest = useQuery({
+    queryKey: ["latestRun", project.id],
+    queryFn: () => api.latestRun(project.id)
+  });
+  const metrics = latest.data?.metrics;
+  const ready = Boolean(latest.data);
+  const complete = metrics ? metrics.scheduled_sessions >= metrics.total_sessions && metrics.total_sessions > 0 : false;
+
+  return (
+    <div className="card bg-base-100 shadow transition hover:shadow-lg">
+      <div className="card-body p-5 gap-3">
+        <div className="flex items-start justify-between gap-2">
+          <h2 className="font-bold leading-snug">{project.name}</h2>
+          <span className="badge badge-outline badge-sm whitespace-nowrap">{termCode}</span>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          <span className={`badge badge-sm ${ready ? (complete ? "badge-success" : "badge-warning") : "badge-ghost"}`}>
+            {ready ? (complete ? "برنامه کامل" : "برنامهٔ ناقص") : "بدون اجرا"}
+          </span>
+          {metrics && (
+            <>
+              <span className="badge badge-sm badge-outline">{fa(metrics.scheduled_sessions)} جلسه</span>
+              <span className="badge badge-sm badge-outline">وقفهٔ استاد {fa(metrics.teacher_gap_hours)}</span>
+            </>
+          )}
+        </div>
+
+        <p className="text-sm text-base-content/60 min-h-5">{project.description || "بدون توضیح"}</p>
+
+        <div className="flex gap-2 flex-wrap mt-auto">
+          <Link className="btn btn-sm btn-primary" to={`/projects/${project.id}`}>
+            ورود به فضای کار
+          </Link>
+          <Link className="btn btn-sm btn-ghost" to={`/projects/${project.id}/setup`}>پیش‌نیازها</Link>
+        </div>
+      </div>
+    </div>
   );
 }

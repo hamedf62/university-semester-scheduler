@@ -1,215 +1,550 @@
-import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useParams } from "react-router-dom";
+import { RunPanel } from "../components/RunPanel";
+import { TimetableGrid } from "../components/TimetableGrid";
 import {
-  api, type Course, type Group, type PrecheckItem, type Project,
-  type Section, type Teacher
+  api, type Goal, type Metrics, type PrecheckItem, type Report, type ScheduleRow, type SectionRow
 } from "../lib/api";
+import {
+  DAYS, GOAL_HINTS, GOAL_LABELS, ORDINALS, STATUS_LABELS, colorFor, fa, slotLabel
+} from "../lib/format";
+
+type Tab = "overview" | "schedule" | "quality" | "sections" | "teachers" | "rooms";
+
+const RUN_STATUS_LABELS: Record<string, string> = {
+  completed: "کامل",
+  failed: "ناموفق",
+  running: "در حال اجرا",
+  queued: "در انتظار"
+};
+
+const TABS: { key: Tab; label: string }[] = [
+  { key: "overview", label: "نمای کلی" },
+  { key: "schedule", label: "برنامهٔ هفتگی" },
+  { key: "quality", label: "کیفیت و اهداف" },
+  { key: "sections", label: "دروس" },
+  { key: "teachers", label: "اساتید" },
+  { key: "rooms", label: "کلاس‌ها" }
+];
 
 export function ProjectPage() {
   const { projectId } = useParams();
   const pid = Number(projectId);
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-
-  const sections = useQuery({ queryKey: ["sections", pid], queryFn: () => api.sections(pid) });
-  const precheck = useQuery({
-    queryKey: ["precheck", pid],
-    queryFn: () => api.precheck(pid),
-    refetchOnMount: "always"
-  });
-  const courses = useQuery({ queryKey: ["courses"], queryFn: () => api.list<Course>("courses", { size: 500 }) });
-  const teachers = useQuery({ queryKey: ["teachers"], queryFn: () => api.list<Teacher>("teachers", { size: 500 }) });
-  const groups = useQuery({ queryKey: ["groups"], queryFn: () => api.list<Group>("groups", { size: 500 }) });
-  const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
-
-  const [draft, setDraft] = useState({ course_id: "", teacher_id: "", population: "30", code: "01" });
+  const [tab, setTab] = useState<Tab>("overview");
   const [runId, setRunId] = useState<string | null>(null);
-  const [runError, setRunError] = useState<string | null>(null);
 
-  const createSection = useMutation({
-    mutationFn: () =>
-      api.createSection(pid, {
-        course_id: Number(draft.course_id),
-        teacher_id: draft.teacher_id ? Number(draft.teacher_id) : null,
-        code: draft.code,
-        population: Number(draft.population),
-        meetings_override: null,
-        required_room_type: null,
-        week_parity: "both",
-        notes: "",
-        group_ids: []
-      } as never),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["sections", pid] });
-      await queryClient.invalidateQueries({ queryKey: ["precheck", pid] });
-    }
+  const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
+  const terms = useQuery({ queryKey: ["terms"], queryFn: api.terms });
+  const precheck = useQuery({ queryKey: ["precheck", pid], queryFn: () => api.precheck(pid) });
+  const latest = useQuery({ queryKey: ["latestRun", pid], queryFn: () => api.latestRun(pid) });
+  const runs = useQuery({ queryKey: ["runs", pid], queryFn: () => api.runs(pid) });
+
+  const activeRun = runId ?? latest.data?.run_id ?? null;
+
+  const report = useQuery({
+    queryKey: ["report", activeRun],
+    queryFn: () => api.report(activeRun!),
+    enabled: Boolean(activeRun)
+  });
+  const goals = useQuery({
+    queryKey: ["goals", activeRun],
+    queryFn: () => api.runGoals(activeRun!),
+    enabled: Boolean(activeRun)
   });
 
-  const startRun = useMutation({
-    mutationFn: () => api.startRun(pid),
-    onSuccess: (data) => {
-      setRunId(data.run_id);
-      setRunError(null);
-    },
-    onError: (err: Error) => setRunError(err.message)
-  });
-
-  // نظارت بر پیشرفت
-  const status = useQuery({
-    queryKey: ["runStatus", runId],
-    queryFn: () => api.runStatus(runId!),
-    enabled: !!runId,
-    refetchInterval: (query) => {
-      const value = query.state.data;
-      if (!value) return 700;
-      return value.status === "completed" || value.status === "failed" ? false : 700;
-    }
-  });
-
-  if (status.data?.status === "completed" && runId) {
-    navigate(`/projects/${pid}/runs/${runId}`);
-  }
-
-  const blocking: PrecheckItem[] = (precheck.data ?? []).filter((p) => p.severity === "blocking");
-  const warnings: PrecheckItem[] = (precheck.data ?? []).filter((p) => p.severity !== "blocking");
-  const project = projects.data?.find((p) => p.id === pid);
-  const courseName = (id: number) => courses.data?.items.find((c) => c.id === id)?.name ?? `#${id}`;
-  const teacherName = (id: number | null) =>
-    id ? teachers.data?.items.find((t) => t.id === id)?.name ?? `#${id}` : "—";
+  const project = projects.data?.find((item) => item.id === pid);
+  const term = terms.data?.find((item) => item.id === project?.term_id);
+  const blocking = (precheck.data ?? []).filter((item) => item.severity === "blocking");
+  const warnings = (precheck.data ?? []).filter((item) => item.severity !== "blocking");
+  const metrics = goals.data?.metrics;
+  const summary = report.data?.summary;
 
   return (
-    <section className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-3">
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
+          <div className="flex items-center gap-2 text-xs text-base-content/50">
+            <Link to="/projects" className="link link-hover">پروژه‌ها</Link>
+            <span>/</span>
+            <span>{term?.code ?? "—"}</span>
+          </div>
           <h1 className="text-2xl font-bold">{project?.name ?? "پروژه"}</h1>
           <p className="text-sm text-base-content/60">
-            بخش‌های درسی، بررسی پیش‌نیازها و اجرای بهینه‌سازی
+            {summary
+              ? `${fa(summary.sessions)} جلسه · ${fa(summary.departments)} گروه آموزشی · ${fa(summary.rooms_used)} کلاس`
+              : "داده‌های آموزشی، پیش‌نیازها و اجرای بهینه‌سازی"}
           </p>
         </div>
-        <div className="flex gap-2">
-          <Link className="btn btn-sm btn-outline" to={`/projects/${pid}/setup`}>پیش‌نیازها</Link>
-          <Link className="btn btn-sm btn-ghost" to="/projects">بازگشت</Link>
+        <div className="flex flex-wrap gap-2">
+          {activeRun && (
+            <Link className="btn btn-sm btn-outline" to={`/projects/${pid}/runs/${activeRun}`}>
+              گزارش کامل
+            </Link>
+          )}
+          {activeRun && (
+            <a className="btn btn-sm btn-outline" href={api.exportUrl(activeRun)}>خروجی Excel</a>
+          )}
+          <Link className="btn btn-sm btn-ghost" to={`/projects/${pid}/setup`}>تنظیمات پیش‌نیاز</Link>
         </div>
       </div>
 
-      <div className="card bg-base-100 shadow p-4 space-y-3">
-        <div className="flex items-center gap-3 flex-wrap">
-          <h2 className="font-bold">وضعیت پیش‌نیازها</h2>
-          <span className={`badge ${blocking.length ? "badge-error" : "badge-success"}`}>
-            {blocking.length ? `${blocking.length} مانع` : "آماده اجرا"}
-          </span>
-          <button className="btn btn-xs" onClick={() => precheck.refetch()}>بازبینی</button>
-        </div>
-        {blocking.length > 0 && (
-          <ul className="list-disc pr-6 text-sm text-error space-y-1">
-            {blocking.slice(0, 8).map((p, i) => <li key={i}>{p.message}</li>)}
-          </ul>
-        )}
-        {warnings.length > 0 && (
-          <ul className="list-disc pr-6 text-sm text-warning space-y-1">
-            {warnings.slice(0, 5).map((p, i) => <li key={i}>{p.message}</li>)}
-          </ul>
-        )}
+      <div role="tablist" className="tabs tabs-boxed">
+        {TABS.map((item) => (
+          <button
+            key={item.key}
+            role="tab"
+            className={`tab ${tab === item.key ? "tab-active" : ""}`}
+            onClick={() => setTab(item.key)}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
 
-      <div className="card bg-base-100 shadow p-4 flex flex-wrap items-end gap-3">
-        <label className="form-control w-64">
-          <span className="label-text mb-1">درس</span>
-          <select className="select select-bordered select-sm" value={draft.course_id}
-                  onChange={(e) => setDraft({ ...draft, course_id: e.target.value })}>
-            <option value="">انتخاب کنید</option>
-            {(courses.data?.items ?? []).map((course) => (
-              <option key={course.id} value={course.id}>
-                {course.code} — {course.name} ({course.units} واحد)
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="form-control w-52">
-          <span className="label-text mb-1">استاد</span>
-          <select className="select select-bordered select-sm" value={draft.teacher_id}
-                  onChange={(e) => setDraft({ ...draft, teacher_id: e.target.value })}>
-            <option value="">—</option>
-            {(teachers.data?.items ?? []).map((teacher) => (
-              <option key={teacher.id} value={teacher.id}>{teacher.name}</option>
-            ))}
-          </select>
-        </label>
-        <label className="form-control w-28">
-          <span className="label-text mb-1">گروه درس</span>
-          <input className="input input-bordered input-sm" value={draft.code}
-                 onChange={(e) => setDraft({ ...draft, code: e.target.value })} />
-        </label>
-        <label className="form-control w-28">
-          <span className="label-text mb-1">جمعیت</span>
-          <input type="number" className="input input-bordered input-sm" value={draft.population}
-                 onChange={(e) => setDraft({ ...draft, population: e.target.value })} />
-        </label>
-        <button className="btn btn-primary btn-sm" disabled={!draft.course_id || createSection.isPending}
-                onClick={() => createSection.mutate()}>
-          افزودن بخش
-        </button>
-        <div className="flex-1" />
-        <button className="btn btn-success" onClick={() => startRun.mutate()}
-                disabled={startRun.isPending || blocking.length > 0 || !!runId}>
-          {runId ? "در حال اجرا…" : "اجرای بهینه‌سازی"}
-        </button>
-      </div>
-
-      {runError && <p className="text-error">{runError}</p>}
-
-      {runId && (
-        <div className="card bg-base-100 shadow p-4 space-y-2">
-          <div className="flex items-center gap-3">
-            <progress className="progress progress-primary flex-1"
-                      value={(status.data?.progress ?? 0) * 100} max={100} />
-            <span className="text-sm w-56 text-left">
-              {status.data?.status} · {status.data?.stage}
-            </span>
+      {tab === "overview" && (
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <Kpi
+              label="جلسات زمان‌بندی‌شده"
+              value={metrics ? `${fa(metrics.scheduled_sessions)} / ${fa(metrics.total_sessions)}` : "—"}
+              tone={metrics ? (metrics.unassigned_sessions === 0 ? "ok" : "warn") : undefined}
+            />
+            <Kpi
+              label="وقفهٔ بیکاری استاد"
+              value={metrics ? `${fa(metrics.teacher_gap_hours)} ساعت` : "—"}
+              tone={metrics ? (metrics.teacher_gap_hours > 0 ? "warn" : "ok") : undefined}
+            />
+            <Kpi label="کلاس در ۱۲–۱۴" value={metrics ? fa(metrics.sessions_by_ordinal?.["2"] ?? 0) : "—"} />
+            <Kpi label="روزهای حضور استاد" value={metrics ? fa(metrics.teacher_presence_days) : "—"} />
           </div>
-          {status.data?.error && <p className="text-error text-sm">{status.data.error}</p>}
+
+          <RunPanel
+            projectId={pid}
+            disabled={blocking.length > 0}
+            disabledReason={blocking.length ? `ابتدا ${fa(blocking.length)} مانع پیش‌نیاز را رفع کنید.` : undefined}
+            onCompleted={(id) => setRunId(id)}
+          />
+
+          <div className="grid gap-3 lg:grid-cols-2">
+            <div className="card bg-base-100 shadow">
+              <div className="card-body p-4">
+                <h2 className="card-title text-base">توزیع جلسات در روز</h2>
+                <BarChart
+                  values={DAYS.slice(0, 6).map((day, index) => ({
+                    label: day,
+                    value: summary?.per_day?.[String(index)] ?? summary?.per_day?.[day] ?? 0
+                  }))}
+                />
+              </div>
+            </div>
+            <div className="card bg-base-100 shadow">
+              <div className="card-body p-4">
+                <h2 className="card-title text-base">توزیع جلسات در بازه‌ها</h2>
+                <BarChart
+                  highlight={2}
+                  values={ORDINALS.map((ordinal) => ({
+                    label: slotLabel(ordinal),
+                    value: summary?.per_ordinal?.[String(ordinal)] ?? 0
+                  }))}
+                />
+                <p className="text-xs text-base-content/50">بازهٔ ۱۲–۱۴ در هدف سوم کمینه می‌شود.</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="card bg-base-100 shadow">
+            <div className="card-body p-4 space-y-2">
+              <div className="flex items-center gap-2">
+                <h2 className="card-title text-base">پیش‌نیازها</h2>
+                <span className={`badge badge-sm ${blocking.length ? "badge-error" : "badge-success"}`}>
+                  {blocking.length ? `${fa(blocking.length)} مانع` : "آمادهٔ اجرا"}
+                </span>
+                <button className="btn btn-xs btn-ghost mr-auto" onClick={() => precheck.refetch()}>بازبینی</button>
+              </div>
+              <ProblemList problems={blocking} tone="error" />
+              <ProblemList problems={warnings} tone="warning" />
+              {blocking.length === 0 && warnings.length === 0 && (
+                <p className="text-sm text-base-content/60">هیچ مشکلی یافت نشد.</p>
+              )}
+            </div>
+          </div>
+
+          {!activeRun && (
+            <div className="alert alert-info">
+              هنوز برنامه‌ای ساخته نشده است. پریست «متعادل» را انتخاب و «شروع برنامه‌ریزی» را بزنید؛
+              برای ۱۴۰۳ جلسه حدود ۵ دقیقه زمان می‌برد.
+            </div>
+          )}
         </div>
       )}
 
-      <div className="overflow-x-auto card bg-base-100 shadow">
-        <table className="table table-zebra table-sm">
-          <thead>
-            <tr><th>#</th><th>درس</th><th>گروه</th><th>استاد</th><th>جمعیت</th><th>گروه‌های دانشجویی</th><th></th></tr>
-          </thead>
-          <tbody>
-            {(sections.data ?? []).map((section: Section) => (
-              <tr key={section.id}>
-                <td>{section.id}</td>
-                <td>{courseName(section.course_id)}</td>
-                <td className="font-mono">{section.code}</td>
-                <td>{teacherName(section.teacher_id)}</td>
-                <td>{section.population}</td>
-                <td>{section.group_ids.length} گروه</td>
-                <td>
-                  <button className="btn btn-xs btn-ghost text-error"
-                          onClick={async () => {
-                            await api.deleteSection(section.id);
-                            await queryClient.invalidateQueries({ queryKey: ["sections", pid] });
-                            await queryClient.invalidateQueries({ queryKey: ["precheck", pid] });
-                          }}>
-                    حذف
-                  </button>
-                </td>
-              </tr>
-            ))}
-            {sections.isSuccess && (sections.data ?? []).length === 0 && (
-              <tr><td colSpan={7} className="text-center py-6 text-base-content/60">
-                بخشی ثبت نشده است.
-              </td></tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      {tab === "schedule" && (
+        <div className="card bg-base-100 shadow">
+          <div className="card-body p-4">
+            {report.data
+              ? <TimetableGrid rows={report.data.schedule} />
+              : <EmptyState hasRun={Boolean(activeRun)} loading={report.isLoading} />}
+          </div>
+        </div>
+      )}
 
-      <p className="text-xs text-base-content/50">
-        تعداد گروه‌های دانشجویی موجود: {groups.data?.total ?? 0}
-      </p>
+      {tab === "quality" && (
+        <div className="space-y-4">
+          <div className="card bg-base-100 shadow">
+            <div className="card-body p-4 space-y-2">
+              <h2 className="card-title text-base">تاریخچهٔ اجراها</h2>
+              {runs.data?.length ? (
+                <div className="divide-y divide-base-200">
+                  {runs.data.map((run) => (
+                    <div key={run.run_id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2 text-sm">
+                      <span className="font-mono text-xs text-base-content/50">{run.run_id.slice(0, 8)}</span>
+                      <span className="text-xs text-base-content/70" dir="ltr">
+                        {run.finished_at || run.started_at
+                          ? new Date(run.finished_at || run.started_at || "").toLocaleString("fa-IR")
+                          : "—"}
+                      </span>
+                      <span className={`badge badge-sm ${
+                        run.status === "completed" ? "badge-success"
+                          : run.status === "failed" ? "badge-error" : "badge-ghost"
+                      }`}>
+                        {RUN_STATUS_LABELS[run.status] ?? run.status}
+                      </span>
+                      <span className="text-xs">جلسات: {fa(run.metrics.scheduled_sessions ?? 0)}</span>
+                      <span className="text-xs">وقفهٔ استاد: {fa(run.metrics.teacher_gap_hours ?? 0)}</span>
+                      {run.run_id === activeRun && <span className="badge badge-sm badge-outline">نمایش‌داده‌شده</span>}
+                      <Link className="link link-primary text-xs mr-auto" to={`/projects/${pid}/runs/${run.run_id}`}>
+                        گزارش
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-base-content/60">هنوز اجرایی برای این پروژه ثبت نشده است.</p>
+              )}
+            </div>
+          </div>
+          {goals.data ? (
+            <>
+              <div className="card bg-base-100 shadow">
+                <div className="card-body p-4 space-y-2">
+                  <h2 className="card-title text-base">دستیابی به اهداف (به ترتیب اولویت)</h2>
+                  <div className="overflow-x-auto">
+                    <table className="table table-sm">
+                      <thead>
+                        <tr><th className="w-10">#</th><th>هدف</th><th>مقدار</th><th>وضعیت</th><th>توضیح</th></tr>
+                      </thead>
+                      <tbody>
+                        {goals.data.goals.map((goal: Goal, index: number) => (
+                          <tr key={goal.name}>
+                            <td className="text-base-content/50">{fa(index + 1)}</td>
+                            <td className="font-medium">{GOAL_LABELS[goal.name] ?? goal.name}</td>
+                            <td className="font-mono">{goal.value === null ? "—" : fa(goal.value)}</td>
+                            <td>
+                              <span className={`badge badge-sm ${
+                                goal.value === null ? "badge-ghost"
+                                  : goal.status === "optimal" ? "badge-success"
+                                    : goal.status === "feasible" ? "badge-warning" : "badge-ghost"
+                              }`}>
+                                {STATUS_LABELS[goal.status] ?? goal.status}
+                              </span>
+                            </td>
+                            <td className="text-xs text-base-content/60">{GOAL_HINTS[goal.name] ?? ""}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+              <MetricsCard metrics={metrics} />
+            </>
+          ) : <EmptyState hasRun={Boolean(activeRun)} loading={goals.isLoading} />}
+        </div>
+      )}
+
+      {tab === "sections" && <SectionsTab projectId={pid} />}
+      {tab === "teachers" && (
+        <TeachersTab report={report.data} loading={report.isLoading} hasRun={Boolean(activeRun)} />
+      )}
+      {tab === "rooms" && (
+        <RoomsTab report={report.data} loading={report.isLoading} hasRun={Boolean(activeRun)} />
+      )}
     </section>
+  );
+}
+
+function Kpi({ label, value, tone }: { label: string; value: string; tone?: "ok" | "warn" }) {
+  return (
+    <div className="card bg-base-100 shadow">
+      <div className="card-body p-4">
+        <span className="text-xs text-base-content/60">{label}</span>
+        <span className={`text-2xl font-bold ${
+          tone === "warn" ? "text-warning" : tone === "ok" ? "text-success" : ""
+        }`}>{value}</span>
+      </div>
+    </div>
+  );
+}
+
+function BarChart({ values, highlight }: { values: { label: string; value: number }[]; highlight?: number }) {
+  const max = Math.max(1, ...values.map((item) => item.value));
+  return (
+    <div className="flex items-end gap-2 h-40 pt-2">
+      {values.map((item, index) => (
+        <div key={item.label} className="flex-1 flex flex-col items-center gap-1">
+          <span className="text-[10px] text-base-content/60">{fa(item.value)}</span>
+          <div
+            className={`w-full rounded-t ${index === highlight ? "bg-warning/70" : "bg-primary/70"}`}
+            style={{ height: `${Math.max(2, (item.value / max) * 110)}px` }}
+            title={`${item.label}: ${item.value}`}
+          />
+          <span className="text-[10px] text-base-content/50 whitespace-nowrap">{item.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ProblemList({ problems, tone }: { problems: PrecheckItem[]; tone: "error" | "warning" }) {
+  if (problems.length === 0) return null;
+  const color = tone === "error" ? "text-error" : "text-warning";
+  return (
+    <ul className={`list-disc pr-5 text-sm space-y-1 ${color}`}>
+      {problems.slice(0, 6).map((item, index) => (
+        <li key={index}>{item.message}</li>
+      ))}
+      {problems.length > 6 && <li className="text-base-content/50">و {fa(problems.length - 6)} مورد دیگر…</li>}
+    </ul>
+  );
+}
+
+function EmptyState({ hasRun, loading }: { hasRun: boolean; loading: boolean }) {
+  if (loading) return <div className="p-8 text-center text-base-content/60">در حال بارگذاری…</div>;
+  return (
+    <div className="p-10 text-center space-y-2">
+      <p className="text-base-content/70">
+        {hasRun ? "برنامهٔ این اجرا در دسترس نیست." : "برای دیدن برنامه، ابتدا بهینه‌سازی را اجرا کنید."}
+      </p>
+      <p className="text-xs text-base-content/50">تب «نمای کلی» → «شروع برنامه‌ریزی»</p>
+    </div>
+  );
+}
+
+function MetricsCard({ metrics }: { metrics?: Metrics }) {
+  if (!metrics) return null;
+  const rows: [string, string][] = [
+    ["کل جلسات", fa(metrics.total_sessions)],
+    ["زمان‌بندی‌شده", fa(metrics.scheduled_sessions)],
+    ["بدون زمان", fa(metrics.unassigned_sessions)],
+    ["وقفهٔ استاد", `${fa(metrics.teacher_gap_hours)} ساعت`],
+    ["وقفهٔ دانشجو", `${fa(metrics.student_gap_hours)} ساعت-نفر`],
+    ["روزهای حضور استاد", fa(metrics.teacher_presence_days)],
+    ["روزهای حضور دانشجو", fa(metrics.student_presence_days)],
+    ["صندلی هدررفته", fa(metrics.room_waste_seats)]
+  ];
+  return (
+    <div className="card bg-base-100 shadow">
+      <div className="card-body p-4">
+        <h2 className="card-title text-base">سنجه‌های کیفیت</h2>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {rows.map(([label, value]) => (
+            <div key={label} className="rounded-lg border border-base-300 p-2">
+              <div className="text-xs text-base-content/55">{label}</div>
+              <div className="font-bold">{value}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SectionsTab({ projectId }: { projectId: number }) {
+  const [query, setQuery] = useState("");
+  const [department, setDepartment] = useState("");
+  const [page, setPage] = useState(1);
+
+  const view = useQuery({
+    queryKey: ["sectionsView", projectId, query, department, page],
+    queryFn: () => api.sectionsView(projectId, { q: query, department, page, size: 50 })
+  });
+
+  const pages = Math.max(1, Math.ceil((view.data?.total ?? 0) / 50));
+
+  return (
+    <div className="card bg-base-100 shadow">
+      <div className="card-body p-4 space-y-3">
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="form-control flex-1 min-w-48">
+            <span className="label-text text-xs mb-1">جستجو در نام/کد درس و گروه</span>
+            <input
+              className="input input-bordered input-sm"
+              value={query}
+              onChange={(event) => { setQuery(event.target.value); setPage(1); }}
+              placeholder="مثلاً: مدیریت"
+            />
+          </label>
+          <label className="form-control w-56">
+            <span className="label-text text-xs mb-1">گروه آموزشی</span>
+            <input
+              className="input input-bordered input-sm"
+              value={department}
+              onChange={(event) => { setDepartment(event.target.value); setPage(1); }}
+              placeholder="نام گروه آموزشی"
+            />
+          </label>
+          <span className="text-xs text-base-content/60">{fa(view.data?.total ?? 0)} بخش</span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="table table-sm table-zebra">
+            <thead>
+              <tr>
+                <th>درس</th><th>کد</th><th>گروه</th><th>استاد</th><th>واحد</th>
+                <th>هفته</th><th>جمعیت</th><th>جلسه</th><th>گروه آموزشی</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(view.data?.items ?? []).map((row: SectionRow) => (
+                <tr key={row.id}>
+                  <td className="font-medium">{row.course_name}</td>
+                  <td className="font-mono text-xs">{row.course_code}</td>
+                  <td className="font-mono text-xs">{row.code}</td>
+                  <td>{row.teacher_name || <span className="text-warning">بدون استاد</span>}</td>
+                  <td>{fa(row.units)}</td>
+                  <td className="text-xs">{row.week_parity}</td>
+                  <td>{fa(row.population)}</td>
+                  <td>{fa(row.meetings)}</td>
+                  <td>
+                    <span className="badge badge-sm text-white" style={{ backgroundColor: colorFor(row.department || "—") }}>
+                      {row.department || "—"}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+              {view.isSuccess && (view.data?.items ?? []).length === 0 && (
+                <tr><td colSpan={9} className="text-center py-6 text-base-content/60">بخشی یافت نشد.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button className="btn btn-xs" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>قبلی</button>
+          <span className="text-xs">صفحهٔ {fa(page)} از {fa(pages)}</span>
+          <button className="btn btn-xs" disabled={page >= pages} onClick={() => setPage((value) => value + 1)}>بعدی</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TeachersTab({ report, loading, hasRun }: { report?: Report; loading: boolean; hasRun: boolean }) {
+  const [query, setQuery] = useState("");
+  const allRows = useMemo(() => {
+    const teacher = report?.by_teacher ?? {};
+    return Object.entries(teacher)
+      .map(([name, items]) => ({
+        name,
+        sessions: items.length,
+        days: new Set(items.map((row) => row.day)).size,
+        layout: layoutGroups(items)
+      }))
+      .sort((a, b) => b.sessions - a.sessions);
+  }, [report]);
+  const rows = useMemo(() => {
+    const needle = query.trim();
+    if (!needle) return allRows;
+    return allRows.filter((row) => row.name.includes(needle));
+  }, [allRows, query]);
+
+  if (!report) return <EmptyState hasRun={hasRun} loading={loading} />;
+  return (
+    <div className="card bg-base-100 shadow">
+      <div className="card-body p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="card-title text-base">بار آموزشی استادان</h2>
+          <span className="badge badge-sm">{fa(rows.length)} استاد</span>
+          <input
+            className="input input-sm input-bordered w-56 mr-auto"
+            placeholder="جستجوی نام استاد…"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </div>
+        <div className="overflow-x-auto max-h-[70vh]">
+          <table className="table table-sm table-zebra">
+            <thead className="sticky top-0 bg-base-200">
+              <tr><th>استاد</th><th>جلسه</th><th>روز</th><th>ترکیب هفته</th></tr>
+            </thead>
+            <tbody>
+              {rows.slice(0, 200).map((row) => (
+                <tr key={row.name}>
+                  <td className="font-medium">{row.name}</td>
+                  <td>{fa(row.sessions)}</td>
+                  <td>{fa(row.days)}</td>
+                  <td className="text-xs text-base-content/60">{row.layout}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {rows.length > 200 && <p className="text-xs text-base-content/50">۲۰۰ استاد پرکار نخست نمایش داده شده است.</p>}
+      </div>
+    </div>
+  );
+}
+
+/** خلاصهٔ روزهای حضور: «شنبه ۰،۲ · دوشنبه ۱،۴». */
+function layoutGroups(items: ScheduleRow[]): string {
+  const byDay = new Map<number, number[]>();
+  for (const row of items) {
+    const bucket = byDay.get(row.day);
+    if (bucket) bucket.push(row.ordinal);
+    else byDay.set(row.day, [row.ordinal]);
+  }
+  return [...byDay.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([day, ordinals]) => `${DAYS[day]} ${[...new Set(ordinals)].sort().join("،")}`)
+    .join(" · ");
+}
+
+function RoomsTab({ report, loading, hasRun }: { report?: Report; loading: boolean; hasRun: boolean }) {
+  if (!report) return <EmptyState hasRun={hasRun} loading={loading} />;
+  const rooms = Object.entries(report.by_room)
+    .map(([name, items]) => ({
+      name,
+      sessions: items.length,
+      utilization: items.length / 36,
+      capacity: items[0]?.room_capacity ?? 0
+    }))
+    .sort((a, b) => b.sessions - a.sessions);
+
+  return (
+    <div className="card bg-base-100 shadow">
+      <div className="card-body p-4 space-y-3">
+        <div className="flex items-center gap-2">
+          <h2 className="card-title text-base">بهره‌برداری از کلاس‌ها</h2>
+          <span className="badge badge-sm">{fa(rooms.length)} کلاس</span>
+          <span className="text-xs text-base-content/50">۳۶ بازه در هفته = ۱۰۰٪</span>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {rooms.map((room) => (
+            <div key={room.name} className="rounded-lg border border-base-300 p-2 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-medium truncate" title={room.name}>{room.name}</span>
+                <span className="text-xs text-base-content/50">{fa(room.capacity)} نفر</span>
+              </div>
+              <progress className="progress progress-primary w-full" value={room.utilization * 100} max={100} />
+              <div className="flex justify-between text-[11px] text-base-content/60">
+                <span>{fa(room.sessions)} جلسه</span>
+                <span>{fa(Math.round(room.utilization * 100))}٪</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
