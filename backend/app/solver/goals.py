@@ -79,18 +79,23 @@ def _gap_terms(model, instance, busy, day_slots, week, tag):
     return out
 
 
-def add_goals(instance: Instance, bundle: ModelBundle, enabled: list[str] | None = None) -> None:
+def add_goal(instance: Instance, bundle: ModelBundle, name: str) -> cp_model.LinearExpr | int:
+    """فقط یک سطح را می‌سازد و عبارت هدفش را برمی‌گرداند.
+
+    تنبل ساختن عمدی است: ساخت هم‌زمان هفت سطح روی دادهٔ کل دانشگاه
+    ~۹۰۰ هزار قید می‌سازد که بیشترشان در سطح اول لازم نیستند و همان
+    سطح اول را از بودجهٔ زمانی بیرون می‌اندازند.
+    """
     model = bundle.model
-    enabled = enabled or DEFAULT_ORDER
     slots_by_id = {slot.id: slot for slot in instance.slots}
     days = instance.days
     group_ids = sorted({gid for m in instance.meetings for gid in m.group_ids})
     teacher_ids = sorted({m.teacher_id for m in instance.meetings if m.teacher_id})
 
-    if "unassigned" in enabled:
-        bundle.goals.append(("unassigned", sum(bundle.unassigned.values())))
+    if name == "unassigned":
+        return sum(bundle.unassigned.values())
 
-    if "noon" in enabled:
+    if name == "noon":
         noon_slots = {s.id for s in instance.slots if s.ordinal == instance.noon_ordinal}
         total = [
             bundle.x[(m.key, slot_id)]
@@ -98,9 +103,9 @@ def add_goals(instance: Instance, bundle: ModelBundle, enabled: list[str] | None
             for slot_id in m.allowed_slots
             if slot_id in noon_slots and (m.key, slot_id) in bundle.x
         ]
-        bundle.goals.append(("noon", sum(total) if total else 0))
+        return sum(total) if total else 0
 
-    if "slot_preference" in enabled:
+    if name == "slot_preference":
         total = []
         for m in instance.meetings:
             penalty = DEGREE_SLOT_PENALTY.get(m.degree, DEGREE_SLOT_PENALTY["bachelor"])
@@ -111,9 +116,9 @@ def add_goals(instance: Instance, bundle: ModelBundle, enabled: list[str] | None
                 weight = penalty.get(slots_by_id[slot_id].ordinal, 5)
                 if weight:
                     total.append(weight * var)
-        bundle.goals.append(("slot_preference", sum(total) if total else 0))
+        return sum(total) if total else 0
 
-    if "teacher_gap" in enabled:
+    if name == "teacher_gap":
         total = []
         for teacher_id in teacher_ids:
             for day in days:
@@ -128,9 +133,9 @@ def add_goals(instance: Instance, bundle: ModelBundle, enabled: list[str] | None
                         model, instance, busy, day_slots, week, f"tg{teacher_id}_{day}_{week}"
                     ):
                         total.append(weight * idle)
-        bundle.goals.append(("teacher_gap", sum(total) if total else 0))
+        return sum(total) if total else 0
 
-    if "student_days" in enabled:
+    if name == "student_days":
         total = []
         for group_id in group_ids:
             population = instance.group_population.get(group_id, 1)
@@ -148,9 +153,9 @@ def add_goals(instance: Instance, bundle: ModelBundle, enabled: list[str] | None
                         per_week.append(_presence(model, f"gp_{group_id}_{day}_{week}", terms))
                 if per_week:
                     total.append(population * _presence(model, f"gd_{group_id}_{day}", per_week))
-        bundle.goals.append(("student_days", sum(total) if total else 0))
+        return sum(total) if total else 0
 
-    if "student_gap" in enabled:
+    if name == "student_gap":
         total = []
         for group_id in group_ids:
             population = instance.group_population.get(group_id, 1)
@@ -166,9 +171,9 @@ def add_goals(instance: Instance, bundle: ModelBundle, enabled: list[str] | None
                         model, instance, busy, day_slots, week, f"sg{group_id}_{day}_{week}"
                     ):
                         total.append(population * weight * idle)
-        bundle.goals.append(("student_gap", sum(total) if total else 0))
+        return sum(total) if total else 0
 
-    if "teacher_days" in enabled:
+    if name == "teacher_days":
         total = []
         for teacher_id in teacher_ids:
             for day in days:
@@ -185,8 +190,13 @@ def add_goals(instance: Instance, bundle: ModelBundle, enabled: list[str] | None
                         per_week.append(_presence(model, f"tp_{teacher_id}_{day}_{week}", terms))
                 if per_week:
                     total.append(_presence(model, f"td_{teacher_id}_{day}", per_week))
-        bundle.goals.append(("teacher_days", sum(total) if total else 0))
+        return sum(total) if total else 0
 
-    # ترتیب نهایی از `enabled` گرفته می‌شود، نه از ترتیب نوشتن بلوک‌ها.
-    rank = {name: index for index, name in enumerate(enabled)}
-    bundle.goals.sort(key=lambda item: rank.get(item[0], len(rank)))
+    raise ValueError(f"هدف ناشناخته: {name}")
+
+
+def add_goals(instance: Instance, bundle: ModelBundle, enabled: list[str] | None = None) -> None:
+    """همهٔ سطوح را یک‌جا می‌سازد. برای تست و تحلیل؛ حل واقعی تنبل می‌سازد."""
+    enabled = enabled or DEFAULT_ORDER
+    for name in enabled:
+        bundle.goals.append((name, add_goal(instance, bundle, name)))
