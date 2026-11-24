@@ -1,313 +1,171 @@
-export const API_BASE = import.meta.env.VITE_API_BASE || '/api';
+export const API_BASE = import.meta.env.VITE_API_BASE ?? "/api";
 
-export interface Project {
-    id: number;
-    name: string;
-    description?: string;
-    term_id?: number;
-    is_active: boolean;
-    created_at?: string;
-    updated_at?: string;
+export interface Page<T> {
+  items: T[];
+  total: number;
+  page: number;
+  size: number;
 }
-
 export interface Term {
-    id: number;
-    year: number;
-    semester: number; // 1 or 2
+  id: number; code: string; year: number; semester: number;
+  start_date: string; end_date: string;
+  start_date_jalali: string; end_date_jalali: string;
+  total_weeks: number; is_active: boolean;
 }
-
-export interface PaginatedResponse<T> {
-    items: T[];
-    total: number;
-    page: number;
-    size: number;
+export interface TermInput {
+  code: string; start_date_jalali: string; end_date_jalali: string;
+  total_weeks: number; is_active: boolean;
 }
-
-export interface Teacher {
-    id: number;
-    name: string;
-    available_slots: number[];
-    course_ids: number[];
-    created_at?: string;
-    updated_at?: string;
+export interface Faculty { id: number; name: string; code: string }
+export interface Program {
+  id: number; name: string; code: string; faculty_id: number;
+  degree: string; duration_semesters: number;
 }
-
 export interface Course {
-    id: number;
-    name: string;
-    units: number;
-    required_room_type: string;
-    min_population?: number;
-    max_population?: number;
-    created_at?: string;
-    updated_at?: string;
+  id: number; code: string; name: string; units: number; units_practical: number;
+  required_room_type: string; min_population: number; max_population: number;
+  faculty_id: number | null;
 }
-
 export interface Classroom {
-    id: number;
-    name: string;
-    faculty: string;
-    capacity: number;
-    type: string;
-    created_at?: string;
-    updated_at?: string;
+  id: number; name: string; code: string; building: string; capacity: number;
+  type: string; faculty_id: number | null; is_active: boolean;
+}
+export interface Teacher {
+  id: number; name: string; code: string; faculty_id: number | null;
+  max_sessions_per_week: number; is_active: boolean;
+}
+export interface Group {
+  id: number; name: string; code: string; program_id: number; entry_year: number;
+  entry_semester: number; current_semester: number; population: number;
+  allowed_days: string | null;
+}
+export interface Section {
+  id: number; project_id: number; course_id: number; teacher_id: number | null;
+  code: string; population: number; meetings_override: number | null;
+  required_room_type: string | null; week_parity: string; notes: string;
+  group_ids: number[];
+}
+export interface AvailabilityWindow { day_of_week: number; start_ordinal: number; end_ordinal: number }
+export interface TimeSlot {
+  id: number; day_of_week: number; ordinal: number;
+  start_time: string; end_time: string; weight: number;
+}
+export interface Project { id: number; name: string; term_id: number; description: string; is_active: boolean }
+export interface Goal { name: string; value: number | null; status: string }
+export interface Metrics {
+  total_sessions: number; scheduled_sessions: number; unassigned_sessions: number;
+  teacher_gap_hours: number; student_gap_hours: number;
+  teacher_presence_days: number; student_presence_days: number;
+  room_waste_seats: number; sessions_by_ordinal: Record<string, number>;
+}
+export interface ScheduleRow {
+  day: number; day_name: string; ordinal: number; start_time: string; end_time: string;
+  course_code: string; course_name: string; section_code: string; teacher_name: string;
+  group_names: string; room_name: string; room_capacity: number; population: number;
+  meeting_index: number; weeks: number[]; week_parity: string;
+}
+export interface Report {
+  run_id: string; schedule: ScheduleRow[];
+  unassigned: { section_id: number; meeting_index: number; reason: string; course_name: string }[];
+  by_teacher: Record<string, ScheduleRow[]>;
+  by_group: Record<string, ScheduleRow[]>;
+  by_room: Record<string, ScheduleRow[]>;
+}
+export interface RunStatus { status: string; progress: number; stage: string; error?: string; level?: string }
+export interface PrecheckItem { severity: string; code: string; message: string; section_id: number | null }
+export interface Me {
+  id: number; username: string; display_name: string; role: string; faculty_id: number | null;
 }
 
-export interface StudentGroup {
-    id: number;
-    name: string;
-    degree: string;
-    population: number;
-    allowed_days?: string;
-    course_ids: number[];
-    created_at?: string;
-    updated_at?: string;
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    credentials: "include",
+    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    ...init
+  });
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const body = await response.json();
+      detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+    } catch {
+      detail = await response.text();
+    }
+    throw new Error(detail);
+  }
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
 }
 
-export interface Lesson {
-    id: number;
-    course_name: string;
-    group_name: string;
-    teacher_name: string | null;
-    duration_slots: number;
-}
+export const api = {
+  list: <T>(resource: string, params: Record<string, string | number> = {}) => {
+    const query = new URLSearchParams(
+      Object.entries(params).map(([k, v]) => [k, String(v)])
+    ).toString();
+    return request<Page<T>>(`/${resource}${query ? `?${query}` : ""}`);
+  },
+  create: <T>(resource: string, body: unknown, params = "") =>
+    request<T>(`/${resource}${params}`, { method: "POST", body: JSON.stringify(body) }),
+  update: <T>(resource: string, id: number, body: unknown, params = "") =>
+    request<T>(`/${resource}/${id}${params}`, { method: "PUT", body: JSON.stringify(body) }),
+  remove: (resource: string, id: number) =>
+    request<void>(`/${resource}/${id}`, { method: "DELETE" }),
 
-export async function getProjects(): Promise<Project[]> {
-    const res = await fetch(`${API_BASE}/projects/`);
-    if (!res.ok) throw new Error('Failed to fetch projects');
-    return await res.json();
-}
+  login: (username: string, password: string) =>
+    request<Me>("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
+  logout: () => request<void>("/auth/logout", { method: "POST" }),
+  me: () => request<Me>("/auth/me"),
 
-export async function createProject(name: string, description?: string): Promise<Project> {
-    const res = await fetch(`${API_BASE}/projects/`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, description, is_active: true })
-    });
-    if (!res.ok) throw new Error('Failed to create project');
-    return await res.json();
-}
+  terms: () => request<Term[]>("/terms"),
+  projects: () => request<Project[]>("/projects"),
+  createTerm: (body: TermInput) => request<Term>("/terms", { method: "POST", body: JSON.stringify(body) }),
+  timeslots: () => request<TimeSlot[]>("/timeslots"),
 
-export async function getTerms(): Promise<Term[]> {
-    const res = await fetch(`${API_BASE}/terms/`);
-    if (!res.ok) throw new Error('Failed to fetch terms');
-    return await res.json();
-}
+  availability: (teacherId: number, projectId: number) =>
+    request<AvailabilityWindow[]>(`/teachers/${teacherId}/availability?project_id=${projectId}`),
+  setAvailability: (teacherId: number, projectId: number, windows: AvailabilityWindow[]) =>
+    request<void>(`/teachers/${teacherId}/availability?project_id=${projectId}`, {
+      method: "PUT", body: JSON.stringify(windows)
+    }),
+  parseAvailability: (teacherId: number, projectId: number, text: string) =>
+    request<AvailabilityWindow[]>(`/teachers/${teacherId}/availability:parse?project_id=${projectId}`, {
+      method: "POST", body: JSON.stringify({ text })
+    }),
+  quickTeacher: (name: string, facultyId?: number | null) =>
+    request<Teacher>("/teachers/quick", {
+      method: "POST", body: JSON.stringify({ name, faculty_id: facultyId ?? null })
+    }),
+  teacherCourses: (teacherId: number) => request<number[]>(`/teachers/${teacherId}/courses`),
+  setTeacherCourses: (teacherId: number, courseIds: number[]) =>
+    request<void>(`/teachers/${teacherId}/courses`, { method: "PUT", body: JSON.stringify(courseIds) }),
 
-export async function createTerm(term: Term): Promise<Term> {
-    const res = await fetch(`${API_BASE}/terms/`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(term)
-    });
-    if (!res.ok) throw new Error('Failed to create term');
-    return await res.json();
-}
+  cohorts: (programId: number) => request<Group[]>(`/cohorts?program_id=${programId}`),
+  bulkCohorts: (programId: number, rows: { entry_year: number; entry_semester: number; population: number }[]) =>
+    request<Group[]>("/cohorts/bulk", {
+      method: "PUT", body: JSON.stringify({ program_id: programId, rows })
+    }),
 
-export async function getTeachers(projectId?: number, page: number = 1, size: number = 10, search: string = ''): Promise<PaginatedResponse<Teacher>> {
-    let url = `${API_BASE}/teachers/?page=${page}&size=${size}`;
-    if (projectId) url += `&project_id=${projectId}`;
-    if (search) url += `&search=${encodeURIComponent(search)}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('Failed to fetch teachers');
-    return await res.json();
-}
+  sections: (projectId: number) => request<Section[]>(`/sections?project_id=${projectId}`),
+  createSection: (projectId: number, body: Omit<Section, "id" | "project_id">) =>
+    request<Section>(`/sections?project_id=${projectId}`, { method: "POST", body: JSON.stringify(body) }),
+  deleteSection: (id: number) => request<void>(`/sections/${id}`, { method: "DELETE" }),
 
-export async function createTeacher(teacher: Partial<Teacher>): Promise<Teacher> {
-    const res = await fetch(`${API_BASE}/teachers/`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(teacher)
-    });
-    if (!res.ok) throw new Error('Failed to create teacher');
-    return await res.json();
-}
-
-export async function updateTeacher(id: number, teacher: Partial<Teacher>): Promise<Teacher> {
-    const res = await fetch(`${API_BASE}/teachers/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(teacher)
-    });
-    if (!res.ok) throw new Error('Failed to update teacher');
-    return await res.json();
-}
-
-export async function deleteTeacher(id: number): Promise<void> {
-    const res = await fetch(`${API_BASE}/teachers/${id}`, {
-        method: 'DELETE'
-    });
-    if (!res.ok) throw new Error('Failed to delete teacher');
-}
-
-export async function getCourses(projectId?: number, page: number = 1, size: number = 10, search: string = ''): Promise<PaginatedResponse<Course>> {
-    let url = `${API_BASE}/courses/?page=${page}&size=${size}`;
-    if (projectId) url += `&project_id=${projectId}`;
-    if (search) url += `&search=${encodeURIComponent(search)}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('Failed to fetch courses');
-    return await res.json();
-}
-
-export async function createCourse(course: Partial<Course>): Promise<Course> {
-    const res = await fetch(`${API_BASE}/courses/`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(course)
-    });
-    if (!res.ok) throw new Error('Failed to create course');
-    return await res.json();
-}
-
-export async function updateCourse(id: number, course: Partial<Course>): Promise<Course> {
-    const res = await fetch(`${API_BASE}/courses/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(course)
-    });
-    if (!res.ok) throw new Error('Failed to update course');
-    return await res.json();
-}
-
-export async function deleteCourse(id: number): Promise<void> {
-    const res = await fetch(`${API_BASE}/courses/${id}`, {
-        method: 'DELETE'
-    });
-    if (!res.ok) throw new Error('Failed to delete course');
-}
-
-export async function getClassrooms(projectId?: number, page: number = 1, size: number = 10, search: string = ''): Promise<PaginatedResponse<Classroom>> {
-    let url = `${API_BASE}/classrooms/?page=${page}&size=${size}`;
-    if (projectId) url += `&project_id=${projectId}`;
-    if (search) url += `&search=${encodeURIComponent(search)}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('Failed to fetch classrooms');
-    return await res.json();
-}
-
-export async function getStudentGroups(projectId?: number, page: number = 1, size: number = 10, search: string = ''): Promise<PaginatedResponse<StudentGroup>> {
-    let url = `${API_BASE}/student_groups/?page=${page}&size=${size}`;
-    if (projectId) url += `&project_id=${projectId}`;
-    if (search) url += `&search=${encodeURIComponent(search)}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('Failed to fetch student groups');
-    return await res.json();
-}
-
-export async function startSolver(weights: any) {
-    const res = await fetch(`${API_BASE}/solve`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(weights)
-    });
-    return await res.json();
-}
-
-export async function getResults(runId: string) {
-    const res = await fetch(`${API_BASE}/results/${runId}`);
-    return await res.json();
-}
-
-export async function linkTeacherToProject(teacherId: number, projectId: number): Promise<void> {
-    const res = await fetch(`${API_BASE}/teachers/${teacherId}/link?project_id=${projectId}`, {
-        method: 'POST'
-    });
-    if (!res.ok) throw new Error('Failed to link teacher to project');
-}
-
-export async function linkCourseToProject(courseId: number, projectId: number): Promise<void> {
-    const res = await fetch(`${API_BASE}/courses/${courseId}/link?project_id=${projectId}`, {
-        method: 'POST'
-    });
-    if (!res.ok) throw new Error('Failed to link course to project');
-}
-
-export async function addTeacherCourseLink(teacherId: number, courseId: number): Promise<void> {
-    const res = await fetch(`${API_BASE}/teachers/${teacherId}/courses/${courseId}`, {
-        method: 'POST'
-    });
-    if (!res.ok) throw new Error('Failed to add teacher course link');
-}
-
-export async function removeTeacherCourseLink(teacherId: number, courseId: number): Promise<void> {
-    const res = await fetch(`${API_BASE}/teachers/${teacherId}/courses/${courseId}`, {
-        method: 'DELETE'
-    });
-    if (!res.ok) throw new Error('Failed to remove teacher course link');
-}
-
-export async function getLessons(projectId: number): Promise<Lesson[]> {
-    const res = await fetch(`${API_BASE}/lessons/?project_id=${projectId}`);
-    if (!res.ok) throw new Error('Failed to fetch lessons');
-    return await res.json();
-}
-
-export async function createStudentGroup(group: Partial<StudentGroup>): Promise<StudentGroup> {
-    const res = await fetch(`${API_BASE}/student_groups/`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(group)
-    });
-    if (!res.ok) throw new Error('Failed to create student group');
-    return await res.json();
-}
-
-export async function updateStudentGroup(id: number, group: Partial<StudentGroup>): Promise<StudentGroup> {
-    const res = await fetch(`${API_BASE}/student_groups/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(group)
-    });
-    if (!res.ok) throw new Error('Failed to update student group');
-    return await res.json();
-}
-
-export async function deleteStudentGroup(id: number): Promise<void> {
-    const res = await fetch(`${API_BASE}/student_groups/${id}`, {
-        method: 'DELETE'
-    });
-    if (!res.ok) throw new Error('Failed to delete student group');
-}
-
-export async function linkStudentGroupToProject(groupId: number, projectId: number): Promise<void> {
-    const res = await fetch(`${API_BASE}/student_groups/${groupId}/link?project_id=${projectId}`, {
-        method: 'POST'
-    });
-    if (!res.ok) throw new Error('Failed to link student group to project');
-}
-
-export async function createClassroom(classroom: Partial<Classroom>): Promise<Classroom> {
-    const res = await fetch(`${API_BASE}/classrooms`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(classroom)
-    });
-    if (!res.ok) throw new Error('Failed to create classroom');
-    return await res.json();
-}
-
-export async function updateClassroom(id: number, classroom: Partial<Classroom>): Promise<Classroom> {
-    const res = await fetch(`${API_BASE}/classrooms/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(classroom)
-    });
-    if (!res.ok) throw new Error('Failed to update classroom');
-    return await res.json();
-}
-
-export async function deleteClassroom(id: number): Promise<void> {
-    const res = await fetch(`${API_BASE}/classrooms/${id}`, {
-        method: 'DELETE'
-    });
-    if (!res.ok) throw new Error('Failed to delete classroom');
-}
-
-export async function linkClassroomToProject(classroomId: number, projectId: number): Promise<void> {
-    const res = await fetch(`${API_BASE}/classrooms/${classroomId}/link?project_id=${projectId}`, {
-        method: 'POST'
-    });
-    if (!res.ok) throw new Error('Failed to link classroom to project');
-}
+  generateSections: (projectId: number, programId: number | null, replace = false) =>
+    request<{ created: number }>("/expert/sections:generate", {
+      method: "POST",
+      body: JSON.stringify({ project_id: projectId, program_id: programId, replace })
+    }),
+  autoAssignTeachers: (projectId: number) =>
+    request<{ assigned: number }>("/expert/teachers:assign", {
+      method: "POST", body: JSON.stringify({ project_id: projectId })
+    }),
+  precheck: (projectId: number) => request<PrecheckItem[]>(`/projects/${projectId}/precheck`),
+  startRun: (projectId: number, body: Record<string, unknown> = {}) =>
+    request<{ run_id: string }>("/runs", {
+      method: "POST", body: JSON.stringify({ project_id: projectId, ...body })
+    }),
+  runStatus: (runId: string) => request<RunStatus>(`/runs/${runId}/status`),
+  runGoals: (runId: string) => request<{ goals: Goal[]; metrics: Metrics }>(`/runs/${runId}/goals`),
+  report: (runId: string) => request<Report>(`/runs/${runId}/assignments`),
+  exportUrl: (runId: string) => `${API_BASE}/exports/${runId}.xlsx`
+};

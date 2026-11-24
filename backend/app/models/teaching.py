@@ -1,0 +1,72 @@
+from typing import List, Optional
+
+from sqlmodel import Field, Relationship, SQLModel
+
+from app.models.enums import RoomType, WeekParity
+
+
+class Course(SQLModel, table=True):
+    __tablename__ = "course"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    code: str = Field(index=True, unique=True)
+    name: str = Field(index=True)
+    #: واحد درس — تنها منبع تعیین تعداد جلسات (هر واحد = یک جلسهٔ ۲ ساعته
+    #: در چرخهٔ دو هفته‌ای).
+    units: int = Field(default=3, ge=1, le=6)
+    units_practical: int = Field(default=0, ge=0, le=6)
+    required_room_type: RoomType = Field(default=RoomType.NORMAL)
+    min_population: int = Field(default=5, ge=1)
+    max_population: int = Field(default=80, ge=1)
+    faculty_id: Optional[int] = Field(default=None, foreign_key="faculty.id")
+
+
+class CurriculumEntry(SQLModel, table=True):
+    __tablename__ = "curriculum"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    program_id: int = Field(foreign_key="program.id", index=True)
+    course_id: int = Field(foreign_key="course.id", index=True)
+    semester_no: int = Field(ge=1, le=12)
+    is_required: bool = Field(default=True)
+
+
+class StudentGroup(SQLModel, table=True):
+    """گروه دانشجویی (ورودی یک رشته)."""
+
+    __tablename__ = "studentgroup"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(index=True)
+    code: str = Field(index=True, unique=True)
+    program_id: int = Field(foreign_key="program.id", index=True)
+    entry_year: int
+    entry_semester: int = Field(default=1, ge=1, le=2)
+    current_semester: int = Field(default=1, ge=1, le=12)
+    population: int = Field(ge=1)
+    allowed_days: Optional[str] = Field(default=None)
+
+
+class Section(SQLModel, table=True):
+    """گروه درسی: یک ارائه از یک درس در یک نیمسال."""
+
+    __tablename__ = "section"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    project_id: int = Field(foreign_key="project.id", index=True)
+    course_id: int = Field(foreign_key="course.id", index=True)
+    teacher_id: Optional[int] = Field(default=None, foreign_key="teacher.id", index=True)
+    code: str = Field(default="01")
+    population: int = Field(ge=1)
+    meetings_override: Optional[int] = Field(default=None, ge=1, le=6)
+    required_room_type: Optional[RoomType] = Field(default=None)
+    week_parity: WeekParity = Field(default=WeekParity.BOTH)
+    notes: str = Field(default="")
+    groups: List["SectionGroup"] = Relationship()
+
+
+class SectionGroup(SQLModel, table=True):
+    __tablename__ = "section_group"
+
+    section_id: int = Field(foreign_key="section.id", primary_key=True)
+    group_id: int = Field(foreign_key="studentgroup.id", primary_key=True)

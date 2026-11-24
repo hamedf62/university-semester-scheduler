@@ -1,0 +1,88 @@
+from typing import Any, Sequence
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import or_
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import func, select
+
+from app.db import get_session
+
+
+def build_crud_router(
+    *,
+    model: Any,
+    read_model: Any,
+    write_model: Any,
+    prefix: str,
+    tag: str,
+    search_fields: Sequence[str] = (),
+    order_by: Any = None,
+) -> APIRouter:
+    """CRUD یکنواخت برای موجودیت‌های ساده (بدون منطق دامنه)."""
+    router = APIRouter(prefix=prefix, tags=[tag])
+
+    @router.get("")
+    async def list_items(
+        page: int = Query(1, ge=1),
+        size: int = Query(50, ge=1, le=1000),
+        q: str | None = None,
+        session: AsyncSession = Depends(get_session),
+    ):
+        stmt = select(model)
+        if q and search_fields:
+            stmt = stmt.where(or_(*[getattr(model, f).contains(q) for f in search_fields]))
+        total = (
+            await session.execute(select(func.count()).select_from(stmt.subquery()))
+        ).scalar_one()
+        if order_by is not None:
+            stmt = stmt.order_by(order_by)
+        rows = (
+            (await session.execute(stmt.offset((page - 1) * size).limit(size))).scalars().all()
+        )
+        return {
+            "items": [read_model.model_validate(row).model_dump() for row in rows],
+            "total": total,
+            "page": page,
+            "size": size,
+        }
+
+    @router.get("/{item_id}")
+    async def get_item(item_id: int, session: AsyncSession = Depends(get_session)):
+        row = await session.get(model, item_id)
+        if row is None:
+            raise HTTPException(404, "not found")
+        return read_model.model_validate(row).model_dump()
+
+    @router.post("", status_code=201)
+    async def create_item(payload: write_model, session: AsyncSession = Depends(get_session)):  # type: ignore[valid-type]
+        row = model(**payload.model_dump())
+        session.add(row)
+        await session.commit()
+        await session.refresh(row)
+        return read_model.model_validate(row).model_dump()
+
+    @router.put("/{item_id}")
+    async def update_item(
+        item_id: int,
+        payload: write_model,  # type: ignore[valid-type]
+        session: AsyncSession = Depends(get_session),
+    ):
+        row = await session.get(model, item_id)
+        if row is None:
+            raise HTTPException(404, "not found")
+        for field, value in payload.model_dump(exclude_unset=True).items():
+            setattr(row, field, value)
+        session.add(row)
+        await session.commit()
+        await session.refresh(row)
+        return read_model.model_validate(row).model_dump()
+
+    @router.delete("/{item_id}", status_code=204)
+    async def delete_item(item_id: int, session: AsyncSession = Depends(get_session)):
+        row = await session.get(model, item_id)
+        if row is None:
+            raise HTTPException(404, "not found")
+        await session.delete(row)
+        await session.commit()
+
+    return router

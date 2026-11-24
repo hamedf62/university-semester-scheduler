@@ -1,0 +1,227 @@
+import asyncio
+import json
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlmodel import delete, desc, select
+
+from app.db import engine, get_session
+from app.models import Assignment, Section, SolverRun, UnassignedSession
+from app.services.instance_builder import build_instance
+from app.solver.metrics import compute_metrics
+from app.solver.rooms import assign_rooms
+from app.solver.solve import SolveConfig, solve_lexicographic
+from app.solver.validate import blocking_count, validate
+
+router = APIRouter(prefix="/runs", tags=["Runs"])
+_progress: dict[str, dict] = {}
+
+
+class RunRequest(BaseModel):
+    project_id: int
+    seconds_per_level: float = 30.0
+    total_seconds: float = 240.0
+    workers: int = 0
+    random_seed: int = 42
+    enabled_goals: list[str] = [
+        "unassigned",
+        "teacher_gap",
+        "noon",
+        "student_days",
+        "slot_preference",
+        "student_gap",
+        "teacher_days",
+    ]
+
+    def to_config(self) -> SolveConfig:
+        return SolveConfig(
+            seconds_per_level=self.seconds_per_level,
+            total_seconds=self.total_seconds,
+            workers=self.workers,
+            random_seed=self.random_seed,
+            enabled_goals=list(self.enabled_goals),
+        )
+
+
+@router.post("", status_code=202)
+async def start_run(
+    payload: RunRequest,
+    background: BackgroundTasks,
+    session: AsyncSession = Depends(get_session),
+):
+    run_id = str(uuid.uuid4())
+    row = SolverRun(
+        project_id=payload.project_id,
+        run_id=run_id,
+        status="queued",
+        config_json=payload.model_dump_json(),
+    )
+    session.add(row)
+    await session.commit()
+    _progress[run_id] = {"status": "queued", "progress": 0.0, "stage": "queued"}
+    background.add_task(_execute_run, run_id, payload)
+    return {"run_id": run_id}
+
+
+@router.get("/{run_id}/status")
+async def run_status(run_id: str, session: AsyncSession = Depends(get_session)):
+    if run_id in _progress:
+        return _progress[run_id]
+    row = (
+        (await session.execute(select(SolverRun).where(SolverRun.run_id == run_id)))
+        .scalars()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(404, "run not found")
+    return {
+        "status": row.status,
+        "progress": row.progress,
+        "stage": row.stage,
+        "error": row.message,
+    }
+
+
+@router.get("/{run_id}/goals")
+async def run_goals(run_id: str, session: AsyncSession = Depends(get_session)):
+    row = (
+        (await session.execute(select(SolverRun).where(SolverRun.run_id == run_id)))
+        .scalars()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(404, "run not found")
+    return {"goals": json.loads(row.goal_json or "[]"), "metrics": json.loads(row.metrics_json or "{}")}
+
+
+@router.get("/{run_id}/assignments")
+async def run_assignments(run_id: str, session: AsyncSession = Depends(get_session)):
+    from app.services.report import build_report
+
+    return await build_report(session, run_id)
+
+
+async def _execute_run(run_id: str, payload: RunRequest) -> None:
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        row = (
+            (await session.execute(select(SolverRun).where(SolverRun.run_id == run_id)))
+            .scalars()
+            .first()
+        )
+        if row is None:
+            return
+
+        def progress(info: dict) -> None:
+            index = info.get("level_index") or 0
+            total = info.get("levels_total") or 1
+            _progress[run_id] = {
+                **info,
+                "status": "running",
+                "progress": round(index / max(1, total), 3),
+            }
+
+        try:
+            instance = await build_instance(session, payload.project_id)
+            problems = validate(instance)
+            if blocking_count(problems):
+                message = "؛ ".join(
+                    p.message for p in problems if p.severity == "blocking"
+                )[:2000]
+                _progress[run_id] = {
+                    "status": "failed",
+                    "progress": 0.0,
+                    "stage": "validation",
+                    "error": message,
+                }
+                row.status, row.stage, row.message = "failed", "validation", message
+                row.finished_at = datetime.now(timezone.utc)
+                session.add(row)
+                await session.commit()
+                return
+
+            row.status, row.stage = "running", "solving"
+            session.add(row)
+            await session.commit()
+
+            result = await asyncio.to_thread(
+                solve_lexicographic, instance, payload.to_config(), progress
+            )
+            progress({"stage": "rooms", "level": "assign_rooms", "level_index": 7, "levels_total": 7})
+            room_assignments = assign_rooms(instance, result.placements)
+            metrics = compute_metrics(instance, result.placements)
+
+            await session.execute(delete(Assignment).where(Assignment.run_id == run_id))
+            await session.execute(
+                delete(UnassignedSession).where(UnassignedSession.run_id == run_id)
+            )
+
+            room_by_key = {a.meeting_key: a.room_id for a in room_assignments}
+            for key, slot_id in result.placements.items():
+                section_id, meeting_index = key.split("#")
+                session.add(
+                    Assignment(
+                        run_id=run_id,
+                        section_id=int(section_id),
+                        meeting_index=int(meeting_index),
+                        timeslot_id=slot_id,
+                        room_id=room_by_key[key],
+                    )
+                )
+            for key in result.unassigned:
+                section_id, meeting_index = key.split("#")
+                session.add(
+                    UnassignedSession(
+                        run_id=run_id,
+                        section_id=int(section_id),
+                        meeting_index=int(meeting_index),
+                        reason="تعارض منابع یا کمبود ظرفیت",
+                    )
+                )
+
+            row.status = "completed"
+            row.stage = "done"
+            row.progress = 1.0
+            row.finished_at = datetime.now(timezone.utc)
+            row.goal_json = json.dumps(
+                [{"name": a.name, "value": a.value, "status": a.status} for a in result.achievements],
+                allow_nan=False,
+                ensure_ascii=False,
+            )
+            row.metrics_json = json.dumps(metrics.as_dict(), ensure_ascii=False)
+            session.add(row)
+            await session.commit()
+            _progress[run_id] = {"status": "completed", "progress": 1.0, "stage": "done"}
+        except Exception as exc:  # noqa: BLE001
+            row.status, row.stage, row.message = "failed", "error", str(exc)[:2000]
+            row.finished_at = datetime.now(timezone.utc)
+            session.add(row)
+            await session.commit()
+            _progress[run_id] = {
+                "status": "failed",
+                "progress": 0.0,
+                "stage": "error",
+                "error": str(exc),
+            }
+
+
+@router.get("/by-project/{project_id}")
+async def list_runs(project_id: int, session: AsyncSession = Depends(get_session)):
+    stmt = (
+        select(SolverRun).where(SolverRun.project_id == project_id).order_by(desc(SolverRun.id))
+    )
+    rows = (await session.execute(stmt)).scalars().all()
+    return [
+        {
+            "run_id": row.run_id,
+            "status": row.status,
+            "metrics": json.loads(row.metrics_json or "{}"),
+            "started_at": row.started_at,
+            "finished_at": row.finished_at,
+        }
+        for row in rows
+    ]

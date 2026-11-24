@@ -1,2 +1,16 @@
 @import "tailwindcss";
-@plugin "daisyui";
+@plugin "daisyui" {
+  themes: light --default;
+}
+
+:root {
+  font-family: "Vazirmatn", system-ui, sans-serif;
+}
+
+html {
+  direction: rtl;
+}
+
+table {
+  font-variant-numeric: tabular-nums;
+}

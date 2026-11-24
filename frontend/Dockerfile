@@ -1,40 +1,20 @@
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS build
 
 WORKDIR /app
 
-# Enable pnpm
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN corepack enable
 
-# Copy package files
 COPY package.json pnpm-lock.yaml ./
-
-# Install dependencies
 RUN pnpm install --frozen-lockfile
 
-# Copy source code
 COPY . .
+RUN pnpm build
 
-# Build the application
-RUN pnpm run build
+FROM nginx:alpine
 
-# Production image
-FROM node:20-alpine
+COPY --from=build /app/dist /usr/share/nginx/html
+COPY nginx.conf /etc/nginx/conf.d/default.conf
 
-WORKDIR /app
+EXPOSE 80
 
-# Copy built assets and package files
-COPY --from=builder /app/build ./build
-COPY --from=builder /app/package.json ./package.json
-COPY --from=builder /app/pnpm-lock.yaml ./pnpm-lock.yaml
-
-# Enable pnpm
-RUN corepack enable && corepack prepare pnpm@latest --activate
-
-# Install production dependencies only
-RUN pnpm install --prod --frozen-lockfile
-
-# Expose port
-EXPOSE 3000
-
-# Start the application
-CMD ["node", "build"]
+CMD ["nginx", "-g", "daemon off;"]

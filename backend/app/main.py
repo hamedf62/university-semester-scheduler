@@ -1,19 +1,22 @@
-from fastapi import FastAPI
 from contextlib import asynccontextmanager
-from app.db import init_db
-from app.api import (
-    upload,
-    classrooms,
-    solver,
-    projects,
-    teachers,
-    courses,
-    student_groups,
-    terms,
-    timeslots,
-    lessons,
-)
+
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+from app.api import (
+    auth,
+    catalog,
+    cohorts,
+    expert,
+    exports,
+    org,
+    projects,
+    runs,
+    sections,
+    teachers,
+    timeslots,
+)
+from app.db import init_db
 
 
 @asynccontextmanager
@@ -26,24 +29,32 @@ app = FastAPI(lifespan=lifespan, title="University Semester Scheduler API")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Allows all origins
-    allow_credentials=True,
-    allow_methods=["*"],  # Allows all methods
-    allow_headers=["*"],  # Allows all headers
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
-app.include_router(projects.router, prefix="/api", tags=["Projects"])
-app.include_router(upload.router, prefix="/api", tags=["Upload"])
-app.include_router(classrooms.router, prefix="/api", tags=["Classrooms"])
-app.include_router(teachers.router, prefix="/api", tags=["Teachers"])
-app.include_router(courses.router, prefix="/api", tags=["Courses"])
-app.include_router(student_groups.router, prefix="/api", tags=["Student Groups"])
-app.include_router(terms.router, prefix="/api", tags=["Terms"])
-app.include_router(timeslots.router, prefix="/api", tags=["TimeSlots"])
-app.include_router(lessons.router, prefix="/api", tags=["Lessons"])
-app.include_router(solver.router, prefix="/api", tags=["Solver"])
+for router in (
+    auth.router,
+    org.faculty_router,
+    org.program_router,
+    org.term_router,
+    catalog.course_router,
+    catalog.room_router,
+    catalog.group_router,
+    teachers.router,
+    sections.router,
+    cohorts.router,
+    expert.router,
+    projects.router,
+    runs.router,
+    exports.router,
+    timeslots.router,
+):
+    app.include_router(router, prefix="/api")
 
 
-@app.get("/")
-async def root():
-    return {"message": "University Semester Scheduler API is running"}
+@app.get("/api/health")
+async def health():
+    return {"status": "ok"}
