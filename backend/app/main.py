@@ -13,18 +13,24 @@ from app.api import (
     expert,
     exports,
     org,
+    progress,
     projects,
     runs,
     sections,
     teachers,
+    term,
     timeslots,
 )
-from app.db import init_db
+from app.db import engine, init_db
+from app.services.migrations import ensure_schema
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    # استقرار با create_all بالا می‌آید؛ ستون‌های جدید جدول‌های موجود را
+    # همین‌جا اضافه می‌کنیم تا نسخهٔ در حال اجرا بدون alembic هم به‌روز شود.
+    await ensure_schema(engine)
     yield
 
 
@@ -47,6 +53,8 @@ for router in (
     catalog.room_router,
     catalog.group_router,
     teachers.router,
+    term.router,
+    progress.router,
     sections.router,
     cohorts.router,
     expert.router,

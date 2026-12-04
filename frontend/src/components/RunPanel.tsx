@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, type RunStatus } from "../lib/api";
 import { GOAL_LABELS, fa } from "../lib/format";
+import { canPlan, useMe } from "../lib/roles";
 
 export interface Preset {
   key: string;
@@ -34,6 +35,13 @@ interface Props {
  * کاربر بداند سامانه در کدام هدف کار می‌کند، نه یک نوار بی‌معنا.
  */
 export function RunPanel({ projectId, onCompleted, disabled, disabledReason }: Props) {
+  const me = useMe();
+  //: برنامه‌ریزی حق مدیر برنامه‌ریزی است؛ کارشناسان فقط داده وارد می‌کنند.
+  const allowed = canPlan(me);
+  const blocked = Boolean(disabled) || !allowed;
+  const reason = !allowed
+    ? "فقط مدیر برنامه‌ریزی می‌تواند برنامه را اجرا کند؛ نقش شما فقط ورود اطلاعات است."
+    : disabledReason;
   const [preset, setPreset] = useState<Preset>(PRESETS[1]);
   const [runId, setRunId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -106,8 +114,8 @@ export function RunPanel({ projectId, onCompleted, disabled, disabledReason }: P
           <button
             className="btn btn-success btn-sm"
             onClick={() => start.mutate()}
-            disabled={start.isPending || disabled || (Boolean(runId) && !finished && status.data?.status !== "failed")}
-            title={disabledReason}
+            disabled={start.isPending || blocked || (Boolean(runId) && !finished && status.data?.status !== "failed")}
+            title={reason}
           >
             {start.isPending || (runId && !finished && status.data?.status !== "failed")
               ? "در حال اجرا…"
@@ -115,7 +123,7 @@ export function RunPanel({ projectId, onCompleted, disabled, disabledReason }: P
           </button>
         </div>
 
-        {(disabledReason && disabled) && <p className="text-xs text-error">{disabledReason}</p>}
+        {(reason && blocked) && <p className="text-xs text-error">{reason}</p>}
         {error && <p className="text-sm text-error">{error}</p>}
 
         {runId && (

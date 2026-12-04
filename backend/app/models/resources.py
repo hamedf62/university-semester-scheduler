@@ -18,6 +18,21 @@ class Classroom(SQLModel, table=True):
     is_active: bool = Field(default=True)
 
 
+class ProjectRoomState(SQLModel, table=True):
+    """وضعیت یک کلاس در یک ترم.
+
+    کلاس‌ها سراسری و مشترک بین ترم‌ها هستند؛ اگر برای ترمی ردیف `is_active=False`
+    ثبت شود، آن کلاس در برنامه‌ریزی همان ترم استفاده نمی‌شود (تعمیر، تغییر کاربری…).
+    """
+
+    __tablename__ = "project_room"
+
+    project_id: int = Field(foreign_key="project.id", primary_key=True)
+    classroom_id: int = Field(foreign_key="classroom.id", primary_key=True)
+    is_active: bool = Field(default=True)
+    note: str = Field(default="")
+
+
 class ClassroomUnavailability(SQLModel, table=True):
     __tablename__ = "classroom_unavailability"
 

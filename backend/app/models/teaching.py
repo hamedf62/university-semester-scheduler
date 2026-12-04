@@ -50,6 +50,21 @@ class StudentGroup(SQLModel, table=True):
     allowed_days: Optional[str] = Field(default=None)
 
 
+class ProjectCohort(SQLModel, table=True):
+    """تعداد دانشجویان یک گروه ورودی در یک ترم (پروژه).
+
+    `StudentGroup.population` عدد سراسری/پیش‌فرض است؛ اگر برای ترم ردیفی ثبت
+    شود، همان ملاک برنامه‌ریزی و ظرفیت کلاس است.
+    """
+
+    __tablename__ = "project_cohort"
+
+    project_id: int = Field(foreign_key="project.id", primary_key=True)
+    group_id: int = Field(foreign_key="studentgroup.id", primary_key=True)
+    population: int = Field(ge=1, le=2000)
+    note: str = Field(default="")
+
+
 class Section(SQLModel, table=True):
     """گروه درسی: یک ارائه از یک درس در یک نیمسال."""
 
@@ -64,6 +79,8 @@ class Section(SQLModel, table=True):
     meetings_override: Optional[int] = Field(default=None, ge=1, le=6)
     required_room_type: Optional[RoomType] = Field(default=None)
     week_parity: WeekParity = Field(default=WeekParity.BOTH)
+    #: درسی که جلسهٔ هفتگی ندارد (پایان‌نامه، کارآموزی) در برنامه‌ریزی زمان/مکان نمی‌گیرد.
+    is_schedulable: bool = Field(default=True)
     notes: str = Field(default="")
     groups: List["SectionGroup"] = Relationship()
 

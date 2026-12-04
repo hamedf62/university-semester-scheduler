@@ -1,17 +1,16 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { api } from "../lib/api";
-import { TeacherAvailabilityPanel } from "../components/TeacherAvailabilityPanel";
+import { canEditContent, useMe } from "../lib/roles";
 
-type Tab = "courses" | "classrooms" | "teachers" | "groups" | "faculties" | "programs";
+type Tab = "courses" | "classrooms" | "groups" | "faculties" | "programs";
 
 const tabs: { key: Tab; label: string; resource: string; columns: string[] }[] = [
   { key: "courses", label: "دروس", resource: "courses",
     columns: ["code", "name", "units", "units_practical", "required_room_type"] },
   { key: "classrooms", label: "کلاس‌ها", resource: "classrooms",
     columns: ["code", "name", "capacity", "type", "building"] },
-  { key: "teachers", label: "اساتید", resource: "teachers",
-    columns: ["code", "name", "max_sessions_per_week"] },
   { key: "groups", label: "گروه‌های دانشجویی", resource: "groups",
     columns: ["code", "name", "population", "current_semester"] },
   { key: "faculties", label: "دانشکده‌ها", resource: "faculties", columns: ["code", "name"] },
@@ -22,7 +21,7 @@ const tabs: { key: Tab; label: string; resource: string; columns: string[] }[] =
 const headers: Record<string, string> = {
   code: "کد", name: "نام", degree: "مقطع", units: "واحد", units_practical: "واحد عملی",
   required_room_type: "نوع کلاس", capacity: "ظرفیت", type: "نوع", building: "ساختمان",
-  max_sessions_per_week: "سقف جلسه", population: "جمعیت", current_semester: "ترم جاری"
+  population: "جمعیت", current_semester: "ترم جاری"
 };
 
 //: برچسب فارسی برای مقادیر شمارشی؛ نمایش مقدار خام به کاربر غلط است.
@@ -51,9 +50,9 @@ function display(column: string, value: unknown): string {
 }
 
 export function CatalogPage() {
+  const me = useMe();
+  const editable = canEditContent(me);
   const [tab, setTab] = useState<Tab>("courses");
-  const [projectId, setProjectId] = useState(1);
-  const [teacherId, setTeacherId] = useState<number | null>(null);
   const active = tabs.find((item) => item.key === tab)!;
 
   const queryClient = useQueryClient();
@@ -80,7 +79,6 @@ export function CatalogPage() {
         payload.type ||= "normal";
         payload.capacity = Number(draft.capacity || 30);
       }
-      if (active.key === "teachers") payload.code ||= `T${Date.now() % 100000}`;
       if (active.key === "groups") {
         payload.code ||= `G${Date.now() % 100000}`;
         payload.program_id = Number(draft.program_id || 1);
@@ -110,11 +108,6 @@ export function CatalogPage() {
           { key: "type", label: "نوع", type: "select", options: roomTypes },
           { key: "building", label: "ساختمان", type: "text" },
         ];
-      case "teachers":
-        return [
-          { key: "name", label: "نام کامل", type: "text" },
-          { key: "max_sessions_per_week", label: "سقف جلسه هفتگی", type: "number" },
-        ];
       case "groups":
         return [
           { key: "name", label: "نام گروه", type: "text" },
@@ -137,7 +130,17 @@ export function CatalogPage() {
 
   return (
     <section className="space-y-6">
-      <h1 className="text-2xl font-bold">منابع پایه</h1>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">دروس و منابع پایه</h1>
+          <p className="text-sm text-base-content/60">
+            استادان، دروس قابل تدریس آن‌ها و ساعت حضورشان در صفحهٔ
+            <Link className="link link-primary mx-1" to="/teachers">اساتید</Link>
+            مدیریت می‌شود.
+          </p>
+        </div>
+      </div>
+
       <div role="tablist" className="tabs tabs-boxed flex-wrap">
         {tabs.map((item) => (
           <button key={item.key} role="tab"
@@ -148,32 +151,34 @@ export function CatalogPage() {
         ))}
       </div>
 
-      <div className="card bg-base-100 shadow p-4 flex flex-wrap items-end gap-3">
-        {fields.map((field) => (
-          <label key={field.key} className="form-control w-44">
-            <span className="label-text mb-1">{field.label}</span>
-            {field.type === "select" ? (
-              <select className="select select-bordered select-sm"
-                      value={draft[field.key] ?? ""}
-                      onChange={(e) => setDraft({ ...draft, [field.key]: e.target.value })}>
-                <option value="">—</option>
-                {field.options!.map((option) => (
-                  <option key={option} value={option}>{ENUM_LABELS[option] ?? option}</option>
-                ))}
-              </select>
-            ) : (
-              <input type={field.type} className="input input-bordered input-sm"
-                     value={draft[field.key] ?? ""}
-                     onChange={(e) => setDraft({ ...draft, [field.key]: e.target.value })} />
-            )}
-          </label>
-        ))}
-        <button className="btn btn-primary btn-sm" onClick={() => create.mutate()}
-                disabled={create.isPending || !draft.name}>
-          افزودن
-        </button>
-        {create.isError && <span className="text-error text-sm">{(create.error as Error).message}</span>}
-      </div>
+      {editable && (
+        <div className="card bg-base-100 shadow p-4 flex flex-wrap items-end gap-3">
+          {fields.map((field) => (
+            <label key={field.key} className="form-control w-44">
+              <span className="label-text mb-1">{field.label}</span>
+              {field.type === "select" ? (
+                <select className="select select-bordered select-sm"
+                        value={draft[field.key] ?? ""}
+                        onChange={(e) => setDraft({ ...draft, [field.key]: e.target.value })}>
+                  <option value="">—</option>
+                  {field.options!.map((option) => (
+                    <option key={option} value={option}>{ENUM_LABELS[option] ?? option}</option>
+                  ))}
+                </select>
+              ) : (
+                <input type={field.type} className="input input-bordered input-sm"
+                       value={draft[field.key] ?? ""}
+                       onChange={(e) => setDraft({ ...draft, [field.key]: e.target.value })} />
+              )}
+            </label>
+          ))}
+          <button className="btn btn-primary btn-sm" onClick={() => create.mutate()}
+                  disabled={create.isPending || !draft.name}>
+            افزودن
+          </button>
+          {create.isError && <span className="text-error text-sm">{(create.error as Error).message}</span>}
+        </div>
+      )}
 
       <div className="overflow-x-auto card bg-base-100 shadow">
         <table className="table table-zebra table-sm">
@@ -196,34 +201,6 @@ export function CatalogPage() {
           </tbody>
         </table>
       </div>
-
-      {tab === "teachers" && (
-        <div className="card bg-base-100 shadow p-6 space-y-4">
-          <h2 className="text-lg font-bold">پنجره‌های دسترسی استاد</h2>
-          <div className="flex gap-3 items-end">
-            <label className="form-control w-40">
-              <span className="label-text mb-1">شناسه پروژه</span>
-              <input type="number" className="input input-bordered input-sm" value={projectId}
-                     onChange={(e) => setProjectId(Number(e.target.value))} />
-            </label>
-            <label className="form-control w-56">
-              <span className="label-text mb-1">استاد</span>
-              <select className="select select-bordered select-sm" value={teacherId ?? ""}
-                      onChange={(e) => setTeacherId(e.target.value ? Number(e.target.value) : null)}>
-                <option value="">انتخاب کنید</option>
-                {(rows.data?.items ?? []).map((teacher) => (
-                  <option key={String(teacher.id)} value={String(teacher.id)}>
-                    {String(teacher.name)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {teacherId !== null && (
-            <TeacherAvailabilityPanel projectId={projectId} teacherId={teacherId} />
-          )}
-        </div>
-      )}
     </section>
   );
 }

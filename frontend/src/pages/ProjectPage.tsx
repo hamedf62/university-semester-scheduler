@@ -164,6 +164,11 @@ export function ProjectPage() {
               </div>
               <ProblemList problems={blocking} tone="error" />
               <ProblemList problems={warnings} tone="warning" />
+              {blocking.length > 0 && (
+                <Link className="btn btn-xs btn-outline w-fit" to={`/projects/${pid}/setup`}>
+                  رفتن به پیش‌نیازها برای رفع مانع
+                </Link>
+              )}
               {blocking.length === 0 && warnings.length === 0 && (
                 <p className="text-sm text-base-content/60">هیچ مشکلی یافت نشد.</p>
               )}

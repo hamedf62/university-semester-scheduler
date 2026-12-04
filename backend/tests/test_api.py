@@ -1,4 +1,5 @@
-def test_term_round_trip_in_jalali(client):
+def test_term_round_trip_in_jalali(scheduler_client):
+    client = scheduler_client
     payload = {
         "code": "1404-1",
         "start_date_jalali": "1404/07/01",
@@ -15,25 +16,40 @@ def test_term_round_trip_in_jalali(client):
     assert len(client.get("/api/terms").json()) == 1
 
 
-def test_teacher_availability_windows(client):
-    teacher = client.post("/api/teachers", json={"name": "دکتر رضایی", "code": "T001"}).json()
+def test_teacher_availability_windows(scheduler_client):
+    client = scheduler_client
+    teacher = client.post(
+        "/api/teachers",
+        json={"first_name": "علی", "last_name": "رضایی", "code": "T001", "national_code": "4870775529"},
+    ).json()
     windows = [{"day_of_week": 4, "start_ordinal": 4, "end_ordinal": 6}]
-    response = client.put(f"/api/teachers/{teacher['id']}/availability?project_id=1", json=windows)
+    response = client.put(
+        f"/api/teachers/{teacher['id']}/availability?project_id=1", json=windows
+    )
     assert response.status_code == 204, response.text
     got = client.get(f"/api/teachers/{teacher['id']}/availability?project_id=1").json()
     assert got == windows
 
 
-def test_quick_teacher_is_idempotent(client):
-    first = client.post("/api/teachers/quick", json={"name": "تقی رضایی"})
-    assert first.status_code == 201, first.text
-    second = client.post("/api/teachers/quick", json={"name": "تقی  رضایی"})
-    assert second.status_code == 201
-    assert second.json()["id"] == first.json()["id"]
+def test_teacher_hours_enroll_teacher_in_term(scheduler_client):
+    client = scheduler_client
+    teacher = client.post(
+        "/api/teachers", json={"first_name": "مریم", "last_name": "قاسمی", "code": "Q7", "national_code": "1234567890"}
+    ).json()
+    client.put(
+        f"/api/teachers/{teacher['id']}/availability?project_id=7",
+        json=[{"day_of_week": 1, "start_ordinal": 0, "end_ordinal": 3}],
+    )
+    term_teachers = client.get("/api/projects/7/teachers").json()
+    assert [row["id"] for row in term_teachers] == [teacher["id"]]
+    assert term_teachers[0]["windows"] == 1
 
 
-def test_parse_endpoint_stores_windows(client):
-    teacher = client.post("/api/teachers/quick", json={"name": "مریم قاسمی"}).json()
+def test_parse_endpoint_stores_windows(scheduler_client):
+    client = scheduler_client
+    teacher = client.post(
+        "/api/teachers", json={"first_name": "مریم", "last_name": "قاسمی", "code": "Q1", "national_code": "0140986409"}
+    ).json()
     response = client.post(
         f"/api/teachers/{teacher['id']}/availability:parse?project_id=1",
         json={"text": "یکشنبه‌ها ۱۲ تا ۲۰\nدوشنبه‌ها ۱۸ تا ۲۰\nچهارشنبه‌ها ۸ تا ۲۰"},
@@ -44,8 +60,11 @@ def test_parse_endpoint_stores_windows(client):
     assert len(stored) == 3
 
 
-def test_parse_endpoint_rejects_garbage(client):
-    teacher = client.post("/api/teachers/quick", json={"name": "علی تست"}).json()
+def test_parse_endpoint_rejects_garbage(scheduler_client):
+    client = scheduler_client
+    teacher = client.post(
+        "/api/teachers", json={"first_name": "علی", "last_name": "تست", "code": "Z9", "national_code": "5859832739"}
+    ).json()
     response = client.post(
         f"/api/teachers/{teacher['id']}/availability:parse?project_id=1",
         json={"text": "سلام خوبی"},
@@ -53,7 +72,8 @@ def test_parse_endpoint_rejects_garbage(client):
     assert response.status_code == 422
 
 
-def test_cohort_bulk_is_idempotent(client):
+def test_cohort_bulk_is_idempotent(scheduler_client):
+    client = scheduler_client
     faculty = client.post("/api/faculties", json={"name": "علوم انسانی", "code": "HUM"}).json()
     program = client.post(
         "/api/programs",
@@ -77,7 +97,8 @@ def test_cohort_bulk_is_idempotent(client):
     assert {row["code"]: row["population"] for row in listed}["4021"] == 22
 
 
-def test_timeslot_replace(client):
+def test_timeslot_replace(scheduler_client):
+    client = scheduler_client
     body = [
         {"day_of_week": 0, "ordinal": 0, "start_time": "08:00", "end_time": "10:00", "weight": 4},
         {"day_of_week": 0, "ordinal": 1, "start_time": "10:00", "end_time": "12:00", "weight": 4},
@@ -86,3 +107,10 @@ def test_timeslot_replace(client):
     listed = client.get("/api/timeslots").json()
     assert len(listed) == 2
     assert listed[0]["start_time"] == "08:00"
+
+
+def test_anonymous_cannot_write(client):
+    response = client.post(
+        "/api/teachers", json={"first_name": "علی", "last_name": "رضایی", "code": "T1", "national_code": "4697734619"}
+    )
+    assert response.status_code == 401

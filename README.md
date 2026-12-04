@@ -193,3 +193,47 @@ ADMIN_PASSWORD='...' EXPERT_PASSWORD='...' EDUCATION_PASSWORD='...' \
 | `DATABASE_URL` | `sqlite+aiosqlite:///./scheduler.db` | برای Postgres: `postgresql+asyncpg://...` |
 | `APP_SECRET` | `dev-only-change-me` | **در تولید عوض کنید** (امضای کوکی نشست) |
 | `SPA_DIR` | `../frontend/dist` | پوشهٔ بیلد فرانت‌اند برای سرو در `/scheduler` |
+| `GOLESTAN_URL` | endpoint نمونهٔ علم و هنر | آدرس `golInfo` وب‌سرویس گلستان |
+| `GOLESTAN_LOGIN` / `GOLESTAN_PASS` | خالی | کاربری وب‌سرویس گزارش‌ها (الزامی برای دریافت اساتید) |
+| `GOLESTAN_SEC_1131` | کد مستند ۱۱۳۱ | کد امنیتی گزارش «اطلاعات استاد» |
+| `GOLESTAN_PROXY` | خالی | پروکسی برای رسیدن به میزبان دانشگاه از بیرون ایران؛ `http://` یا `socks5://user:pass@host:port` (خودکار `socks5h` می‌شود تا DNS سمت پروکسی حل شود) |
+
+## فهرست اساتید از گلستان (گزارش ۱۱۳۱)
+
+فهرست اساتید از وب‌سرویس گزارش‌های گلستان خوانده می‌شود؛ همان قراردادی که
+رپوی [`hamedf62/golestan`](https://github.com/hamedf62/golestan) و مستند
+«پارامترهای وب‌سرویس گزارشات سیستم» (گزارش ۱۱۲۲) توصیف می‌کنند. با هر اجرا:
+
+* استاد جدید (با شمارهٔ استادی یا کد ملی) ساخته می‌شود،
+* نام/گروه آموزشی/دانشکده به‌روز می‌شود و شمارهٔ موقت `T0001` جای خود را به شمارهٔ واقعی می‌دهد،
+* هیچ استادی حذف نمی‌شود و `max_sessions_per_week`/`is_active` دست نمی‌خورد،
+* تعارض‌ها (شمارهٔ واقعی متفاوت، کد ملی متفاوت، هم‌نامی) گزارش می‌شوند و خودکار تغییر نمی‌کنند.
+
+برای ثبت کاربری بدون نوشتن رمز در تاریخچهٔ شل (روی سرور):
+
+```bash
+sudo bash backend/scripts/golestan_creds.sh   # login + pass + proxy را می‌پرسد و سرویس را ری‌استارت می‌کند
+```
+
+```bash
+cd backend
+
+# ۱) بررسی تنظیمات
+uv run python -m app.cli.golestan_teachers --check
+
+# ۲) پیش‌نمایش + ذخیرهٔ فهرست خام (هیچ نوشتنی نمی‌کند)
+uv run python -m app.cli.golestan_teachers --json teachers.json
+
+# ۳) اعمال
+uv run python -m app.cli.golestan_teachers --apply
+
+# اگر این سرور به میزبان گلستان دسترسی ندارد: مرحلهٔ ۲ را روی سیستم داخل ایران
+# اجرا کنید و فایل را این‌جا اعمال کنید.
+uv run python -m app.cli.golestan_teachers --from-json teachers.json --apply
+```
+
+همین کار از رابط کاربری هم هست: «مدیریت اساتید» ← «دریافت از گلستان»
+(اول پیش‌نمایش، بعد اعمال) یا `POST /api/teachers/golestan/sync` با `{"apply": true}`.
+
+فیلتر دانشکده/گروه با `--faculty`/`--dept` (کد گلستان) یا فیلدهای
+`faculty`/`department` در بدنهٔ درخواست انجام می‌شود.

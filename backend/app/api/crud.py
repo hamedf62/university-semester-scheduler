@@ -6,6 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import func, select
 
 from app.db import get_session
+from app.models.auth import Role
+from app.services.auth import require_role
 
 
 def build_crud_router(
@@ -17,9 +19,15 @@ def build_crud_router(
     tag: str,
     search_fields: Sequence[str] = (),
     order_by: Any = None,
+    write_roles: tuple[Role, ...] = (Role.SCHEDULER, Role.EDUCATION_ADMIN),
 ) -> APIRouter:
-    """CRUD یکنواخت برای موجودیت‌های ساده (بدون منطق دامنه)."""
+    """CRUD یکنواخت برای موجودیت‌های ساده (بدون منطق دامنه).
+
+    خواندن برای هر کاربر واردشده آزاد است؛ نوشتن فقط با نقش‌های `write_roles`
+    انجام می‌شود. مرز نقش‌ها اینجا اعمال می‌شود نه در فرانت‌اند.
+    """
     router = APIRouter(prefix=prefix, tags=[tag])
+    guard = require_role(*write_roles)
 
     @router.get("")
     async def list_items(
@@ -53,7 +61,7 @@ def build_crud_router(
             raise HTTPException(404, "not found")
         return read_model.model_validate(row).model_dump()
 
-    @router.post("", status_code=201)
+    @router.post("", status_code=201, dependencies=[Depends(guard)])
     async def create_item(payload: write_model, session: AsyncSession = Depends(get_session)):  # type: ignore[valid-type]
         row = model(**payload.model_dump())
         session.add(row)
@@ -61,7 +69,7 @@ def build_crud_router(
         await session.refresh(row)
         return read_model.model_validate(row).model_dump()
 
-    @router.put("/{item_id}")
+    @router.put("/{item_id}", dependencies=[Depends(guard)])
     async def update_item(
         item_id: int,
         payload: write_model,  # type: ignore[valid-type]
@@ -77,7 +85,7 @@ def build_crud_router(
         await session.refresh(row)
         return read_model.model_validate(row).model_dump()
 
-    @router.delete("/{item_id}", status_code=204)
+    @router.delete("/{item_id}", status_code=204, dependencies=[Depends(guard)])
     async def delete_item(item_id: int, session: AsyncSession = Depends(get_session)):
         row = await session.get(model, item_id)
         if row is None:

@@ -96,7 +96,7 @@ def test_validate_detects_missing_teacher():
     )
     problems = validate(instance)
     assert "no_teacher" in {p.code for p in problems}
-    # استاد خالی مسدودکننده نیست: پیش‌فرض سامانه «بدون تعارض استاد» است و
-    # دادهٔ واقعی گلستان هم برای ۴۲ جلسه استاد ندارد.
-    assert blocking_count(problems) == 0
-    assert [p for p in problems if p.code == "no_teacher"][0].severity == "warning"
+    # گروه درس بدون استاد مسدودکننده است: «دروس بدون استاد» در این سامانه
+    # معنا ندارد و برنامه‌ریزی پیش از انتخاب استاد شروع نمی‌شود.
+    assert blocking_count(problems) == 1
+    assert [p for p in problems if p.code == "no_teacher"][0].severity == "blocking"

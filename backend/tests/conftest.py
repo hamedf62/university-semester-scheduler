@@ -9,6 +9,8 @@ from sqlmodel import SQLModel
 
 from app.db import get_session
 from app.main import app
+from app.models.auth import Role, User
+from app.services.auth import hash_password
 
 
 @pytest.fixture
@@ -33,23 +35,35 @@ def client(session):
     app.dependency_overrides.clear()
 
 
-@pytest.fixture
-async def scheduler_client(client, session):
-    """کاربر scheduler می‌سازد و لاگین می‌کند."""
-    from app.models.auth import Role, User
-    from app.services.auth import hash_password
-
+async def login_as(client: TestClient, session, username: str, role: Role) -> TestClient:
+    """کاربر با نقش داده‌شده می‌سازد و وارد می‌کند."""
+    password = "pass1234"
     session.add(
         User(
-            username="scheduler",
-            password_hash=hash_password("pass1234"),
-            display_name="مسئول برنامه‌ریزی",
-            role=Role.SCHEDULER,
+            username=username,
+            password_hash=hash_password(password),
+            display_name=username,
+            role=role,
         )
     )
     await session.commit()
     response = client.post(
-        "/api/auth/login", json={"username": "scheduler", "password": "pass1234"}
+        "/api/auth/login", json={"username": username, "password": password}
     )
     assert response.status_code == 200, response.text
     return client
+
+
+@pytest.fixture
+async def scheduler_client(client, session):
+    return await login_as(client, session, "scheduler", Role.SCHEDULER)
+
+
+@pytest.fixture
+async def expert_client(client, session):
+    return await login_as(client, session, "expert", Role.DEPARTMENT_EXPERT)
+
+
+@pytest.fixture
+async def education_client(client, session):
+    return await login_as(client, session, "education", Role.EDUCATION_ADMIN)

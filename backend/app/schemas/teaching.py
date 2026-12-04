@@ -69,7 +69,8 @@ class SectionRead(ORMModel):
 
 class SectionWrite(BaseModel):
     course_id: int
-    teacher_id: Optional[int] = None
+    #: استاد این گروه درس الزامی است؛ گروه درس بدون استاد ساخته نمی‌شود.
+    teacher_id: int
     code: str = "01"
     population: int
     meetings_override: Optional[int] = None

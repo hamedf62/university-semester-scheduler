@@ -1,30 +1,310 @@
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
+from sqlalchemy import func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import delete, select
 
-from app.api.crud import build_crud_router
 from app.db import get_session
-from app.models import Teacher, TeacherAvailability, TeacherCourse
-from app.schemas.catalog import TeacherRead, TeacherWrite
-from app.services.availability_parser import parse_availability
-
-router = build_crud_router(
-    model=Teacher,
-    read_model=TeacherRead,
-    write_model=TeacherWrite,
-    prefix="/teachers",
-    tag="Teachers",
-    search_fields=("name", "code"),
+from app.models import (
+    Project,
+    ProjectTeacher,
+    Teacher,
+    TeacherAvailability,
+    TeacherCourse,
 )
+from app.models.auth import CohortCourse, Role, User
+from app.models.teaching import Section
+from app.schemas.catalog import TeacherOverview, TeacherRead, TeacherWrite
+from app.services.auth import current_user, require_role
+from app.services.availability_parser import parse_availability
+from app.services.golestan import (
+    GolestanError,
+    GolestanSettings,
+    apply_plan,
+    fetch_teachers,
+    mask_proxy,
+    plan_sync,
+)
+from app.services.teacher_identity import (
+    is_temporary_code,
+    normalise,
+    split_full_name,
+    validate_identity,
+)
+
+router = APIRouter(prefix="/teachers", tags=["Teachers"])
+
+#: هر سه نقش علمی/آموزشی می‌توانند استاد وارد کنند.
+_MANAGERS = (Role.SCHEDULER, Role.EDUCATION_ADMIN, Role.DEPARTMENT_EXPERT)
+manager = require_role(*_MANAGERS)
+destructor = require_role(Role.SCHEDULER, Role.EDUCATION_ADMIN)
+
+
+def _payload_identity(payload: TeacherWrite) -> dict:
+    first, last = payload.first_name, payload.last_name
+    if (not first or not last) and payload.name:
+        hint_first, hint_last = split_full_name(payload.name)
+        first = first or hint_first
+        last = last or hint_last
+    try:
+        return validate_identity(first, last, payload.code, payload.national_code)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+async def _ensure_unique(
+    session: AsyncSession,
+    *,
+    code: str | None,
+    national_code: str | None,
+    exclude_id: int | None = None,
+) -> None:
+    if code:
+        stmt = select(Teacher.id, Teacher.name).where(Teacher.code == code)
+        if exclude_id:
+            stmt = stmt.where(Teacher.id != exclude_id)
+        row = (await session.execute(stmt)).first()
+        if row:
+            raise HTTPException(
+                409, f"شمارهٔ استادی «{code}» قبلاً برای «{row[1]}» ثبت شده است."
+            )
+    if national_code:
+        stmt = select(Teacher.id, Teacher.name).where(Teacher.national_code == national_code)
+        if exclude_id:
+            stmt = stmt.where(Teacher.id != exclude_id)
+        row = (await session.execute(stmt)).first()
+        if row:
+            raise HTTPException(
+                409, f"کد ملی «{national_code}» قبلاً برای «{row[1]}» ثبت شده است."
+            )
+
+
+def _scope_payload(user: User, identity: dict, faculty_id: int | None) -> int | None:
+    """کارشناسِ یک دانشکده فقط استاد دانشکدهٔ خودش را ثبت می‌کند."""
+    if user.role is Role.DEPARTMENT_EXPERT and user.faculty_id:
+        if faculty_id is not None and faculty_id != user.faculty_id:
+            raise HTTPException(403, "ثبت استاد برای دانشکدهٔ دیگر مجاز نیست.")
+        return user.faculty_id
+    return faculty_id
+
+
+@router.get("/overview", response_model=List[TeacherOverview])
+async def teacher_overview(
+    q: Optional[str] = None,
+    faculty_id: Optional[int] = None,
+    active: Optional[bool] = None,
+    project_id: Optional[int] = None,
+    limit: int = Query(1000, ge=1, le=2000),
+    session: AsyncSession = Depends(get_session),
+):
+    """فهرست مدیریت اساتید به‌همراه دروس قابل تدریس و بار آموزشی.
+
+    سه پرس‌وجوی تجمیعی دارد (نه N+1) تا فهرست چند‌صد نفره سریع بماند.
+    """
+    stmt = select(Teacher)
+    if q:
+        needle = normalise(q)  # ارقام فارسی و «ي/ك» عربی هم پیدا شوند
+        stmt = stmt.where(
+            or_(
+                Teacher.name.contains(needle),
+                Teacher.code.contains(needle),
+                Teacher.national_code.contains(needle),
+            )
+        )
+    if faculty_id is not None:
+        stmt = stmt.where(Teacher.faculty_id == faculty_id)
+    if active is not None:
+        stmt = stmt.where(Teacher.is_active == active)
+    stmt = stmt.order_by(Teacher.last_name, Teacher.first_name).limit(limit)
+    teachers = (await session.execute(stmt)).scalars().all()
+
+    course_map: dict[int, list[int]] = {}
+    course_stmt = select(TeacherCourse.teacher_id, TeacherCourse.course_id)
+    if project_id is not None:
+        course_stmt = course_stmt.where(TeacherCourse.project_id == project_id)
+    for teacher_id, course_id in (await session.execute(course_stmt)).all():
+        course_map.setdefault(teacher_id, []).append(course_id)
+
+    section_map = dict(
+        (
+            await session.execute(
+                select(Section.teacher_id, func.count())
+                .where(Section.teacher_id.is_not(None))
+                .group_by(Section.teacher_id)
+            )
+        ).all()
+    )
+    term_map = dict(
+        (
+            await session.execute(
+                select(ProjectTeacher.teacher_id, func.count()).group_by(
+                    ProjectTeacher.teacher_id
+                )
+            )
+        ).all()
+    )
+
+    return [
+        TeacherOverview(
+            **TeacherRead.model_validate(teacher).model_dump(),
+            course_ids=sorted(course_map.get(teacher.id, [])),
+            temporary_code=is_temporary_code(teacher.code),
+            sections=int(section_map.get(teacher.id, 0)),
+            terms=int(term_map.get(teacher.id, 0)),
+        )
+        for teacher in teachers
+    ]
+
+
+@router.get("")
+async def list_teachers(
+    page: int = Query(1, ge=1),
+    size: int = Query(50, ge=1, le=1000),
+    q: Optional[str] = None,
+    session: AsyncSession = Depends(get_session),
+):
+    return await _page(session, page, size, q)
+
+
+async def _page(session: AsyncSession, page: int, size: int, q: str | None):
+    stmt = select(Teacher)
+    if q:
+        needle = normalise(q)
+        stmt = stmt.where(
+            or_(
+                Teacher.name.contains(needle),
+                Teacher.first_name.contains(needle),
+                Teacher.last_name.contains(needle),
+                Teacher.code.contains(needle),
+                Teacher.national_code.contains(needle),
+            )
+        )
+    total = (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
+    rows = (
+        (
+            await session.execute(
+                stmt.order_by(Teacher.last_name)
+                .offset((page - 1) * size)
+                .limit(size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {
+        "items": [TeacherRead.model_validate(row).model_dump() for row in rows],
+        "total": total,
+        "page": page,
+        "size": size,
+    }
+
+
+@router.get("/{teacher_id}", response_model=TeacherRead)
+async def get_teacher(teacher_id: int, session: AsyncSession = Depends(get_session)):
+    teacher = await session.get(Teacher, teacher_id)
+    if teacher is None:
+        raise HTTPException(404, "استاد پیدا نشد.")
+    return TeacherRead.model_validate(teacher)
+
+
+@router.post("", response_model=TeacherRead, status_code=201)
+async def create_teacher(
+    payload: TeacherWrite,
+    user: User = Depends(manager),
+    session: AsyncSession = Depends(get_session),
+):
+    identity = _payload_identity(payload)
+    await _ensure_unique(
+        session, code=identity["code"], national_code=identity["national_code"]
+    )
+    teacher = Teacher(
+        **identity,
+        faculty_id=_scope_payload(user, identity, payload.faculty_id),
+        department=normalise(payload.department or "", digits=False),
+        max_sessions_per_week=payload.max_sessions_per_week,
+        is_active=payload.is_active,
+    )
+    session.add(teacher)
+    await session.commit()
+    await session.refresh(teacher)
+    return TeacherRead.model_validate(teacher)
+
+
+@router.put("/{teacher_id}", response_model=TeacherRead)
+async def update_teacher(
+    teacher_id: int,
+    payload: TeacherWrite,
+    user: User = Depends(manager),
+    session: AsyncSession = Depends(get_session),
+):
+    teacher = await session.get(Teacher, teacher_id)
+    if teacher is None:
+        raise HTTPException(404, "استاد پیدا نشد.")
+    identity = _payload_identity(payload)
+    await _ensure_unique(
+        session,
+        code=identity["code"],
+        national_code=identity["national_code"],
+        exclude_id=teacher_id,
+    )
+    for field, value in identity.items():
+        setattr(teacher, field, value)
+    teacher.faculty_id = _scope_payload(user, identity, payload.faculty_id)
+    # None یعنی «دست نزن»؛ فرم‌های قدیمی که این فیلد را نمی‌فرستند داده را پاک نکنند.
+    if payload.department is not None:
+        teacher.department = normalise(payload.department, digits=False)
+    teacher.max_sessions_per_week = payload.max_sessions_per_week
+    teacher.is_active = payload.is_active
+    session.add(teacher)
+    await session.commit()
+    await session.refresh(teacher)
+    return TeacherRead.model_validate(teacher)
+
+
+@router.delete("/{teacher_id}", status_code=204)
+async def delete_teacher(
+    teacher_id: int,
+    user: User = Depends(destructor),
+    session: AsyncSession = Depends(get_session),
+):
+    teacher = await session.get(Teacher, teacher_id)
+    if teacher is None:
+        raise HTTPException(404, "استاد پیدا نشد.")
+    used = (
+        await session.execute(
+            select(func.count()).select_from(Section).where(Section.teacher_id == teacher_id)
+        )
+    ).scalar_one()
+    cohorts = (
+        await session.execute(
+            select(func.count()).select_from(CohortCourse).where(CohortCourse.teacher_id == teacher_id)
+        )
+    ).scalar_one()
+    if used or cohorts:
+        raise HTTPException(
+            409,
+            f"«{teacher.name}» در {used} گروه درس برنامه‌ریزی‌شده استفاده شده است؛ "
+            "برای حذف، ابتدا استادِ آن گروه‌ها را تغییر دهید یا استاد را غیرفعال کنید.",
+        )
+    for model in (TeacherCourse, TeacherAvailability, ProjectTeacher):
+        await session.execute(delete(model).where(model.teacher_id == teacher_id))
+    await session.delete(teacher)
+    await session.commit()
 
 
 class AvailabilityWindow(BaseModel):
     day_of_week: int
     start_ordinal: int
     end_ordinal: int
+
+
+async def ensure_project_teacher(session: AsyncSession, project_id: int, teacher_id: int) -> None:
+    """ثبت ساعت حضور، استاد را به‌طور خودکار عضو اساتید آن ترم می‌کند."""
+    existing = await session.get(ProjectTeacher, (project_id, teacher_id))
+    if existing is None:
+        session.add(ProjectTeacher(project_id=project_id, teacher_id=teacher_id))
 
 
 @router.get("/{teacher_id}/availability", response_model=List[AvailabilityWindow])
@@ -51,12 +331,15 @@ async def replace_availability(
     teacher_id: int,
     project_id: int,
     windows: List[AvailabilityWindow],
+    user: User = Depends(manager),
     session: AsyncSession = Depends(get_session),
 ):
     teacher = await session.get(Teacher, teacher_id)
     if teacher is None:
-        raise HTTPException(404, "teacher not found")
+        raise HTTPException(404, "استاد پیدا نشد.")
     await set_windows(session, teacher_id, project_id, windows)
+    await ensure_project_teacher(session, project_id, teacher_id)
+    await session.commit()
 
 
 async def set_windows(session, teacher_id: int, project_id: int, windows) -> None:
@@ -71,7 +354,7 @@ async def set_windows(session, teacher_id: int, project_id: int, windows) -> Non
         end = window.end_ordinal if hasattr(window, "end_ordinal") else window["end_ordinal"]
         day = window.day_of_week if hasattr(window, "day_of_week") else window["day_of_week"]
         if end < start:
-            raise HTTPException(422, "end_ordinal must be >= start_ordinal")
+            raise HTTPException(422, "پایان پنجره نباید پیش از شروع آن باشد.")
         session.add(
             TeacherAvailability(
                 teacher_id=teacher_id,
@@ -81,53 +364,46 @@ async def set_windows(session, teacher_id: int, project_id: int, windows) -> Non
                 end_ordinal=end,
             )
         )
-    await session.commit()
 
 
 @router.get("/{teacher_id}/courses", response_model=List[int])
-async def get_teacher_courses(teacher_id: int, session: AsyncSession = Depends(get_session)):
-    stmt = select(TeacherCourse.course_id).where(TeacherCourse.teacher_id == teacher_id)
+async def get_teacher_courses(
+    teacher_id: int,
+    project_id: int,
+    session: AsyncSession = Depends(get_session),
+):
+    stmt = (
+        select(TeacherCourse.course_id)
+        .where(TeacherCourse.project_id == project_id)
+        .where(TeacherCourse.teacher_id == teacher_id)
+    )
     return list((await session.execute(stmt)).scalars().all())
 
 
 @router.put("/{teacher_id}/courses", status_code=204)
 async def replace_teacher_courses(
-    teacher_id: int, course_ids: List[int], session: AsyncSession = Depends(get_session)
+    teacher_id: int,
+    project_id: int,
+    course_ids: List[int],
+    user: User = Depends(manager),
+    session: AsyncSession = Depends(get_session),
 ):
+    """دروس قابل تدریس استاد را برای همان ترم جایگزین می‌کند."""
     teacher = await session.get(Teacher, teacher_id)
     if teacher is None:
-        raise HTTPException(404, "teacher not found")
-    await session.execute(delete(TeacherCourse).where(TeacherCourse.teacher_id == teacher_id))
-    for course_id in course_ids:
-        session.add(TeacherCourse(teacher_id=teacher_id, course_id=course_id))
-    await session.commit()
-
-
-class TeacherQuickCreate(BaseModel):
-    name: str
-    faculty_id: Optional[int] = None
-
-
-@router.post("/quick", response_model=TeacherRead, status_code=201)
-async def quick_create_teacher(
-    payload: TeacherQuickCreate, session: AsyncSession = Depends(get_session)
-):
-    name = " ".join(payload.name.split())
-    if len(name) < 3:
-        raise HTTPException(422, "نام کامل استاد الزامی است")
-    existing = (
-        await session.execute(select(Teacher).where(Teacher.name == name))
-    ).scalars().first()
-    if existing:
-        return TeacherRead.model_validate(existing)
-    count = (await session.execute(select(Teacher))).scalars().all()
-    teacher = Teacher(
-        name=name, code=f"T{len(count) + 1:04d}", faculty_id=payload.faculty_id
+        raise HTTPException(404, "استاد پیدا نشد.")
+    if await session.get(Project, project_id) is None:
+        raise HTTPException(404, "ترم انتخاب‌شده پیدا نشد.")
+    await session.execute(
+        delete(TeacherCourse)
+        .where(TeacherCourse.project_id == project_id)
+        .where(TeacherCourse.teacher_id == teacher_id)
     )
-    session.add(teacher)
+    for course_id in set(course_ids):
+        session.add(
+            TeacherCourse(project_id=project_id, teacher_id=teacher_id, course_id=course_id)
+        )
     await session.commit()
-    await session.refresh(teacher)
-    return TeacherRead.model_validate(teacher)
 
 
 class AvailabilityParseRequest(BaseModel):
@@ -139,10 +415,108 @@ async def parse_and_store_availability(
     teacher_id: int,
     project_id: int,
     payload: AvailabilityParseRequest,
+    user: User = Depends(manager),
     session: AsyncSession = Depends(get_session),
 ):
     windows = parse_availability(payload.text)
     if not windows:
         raise HTTPException(422, "هیچ پنجرهٔ معتبری پیدا نشد. مثال: یکشنبه‌ها ۱۲ تا ۲۰")
     await set_windows(session, teacher_id, project_id, windows)
+    await ensure_project_teacher(session, project_id, teacher_id)
+    await session.commit()
     return windows
+
+
+# ── همگام‌سازی فهرست اساتید با وب‌سرویس گلستان (گزارش ۱۱۳۱) ──────────────────
+
+
+class GolestanStatus(BaseModel):
+    configured: bool
+    url: str
+    sec_configured: bool
+    proxy: str | None = None
+    teachers_in_database: int
+    hint: str = ""
+
+
+class GolestanSyncRequest(BaseModel):
+    """اگر `apply` نباشد فقط پیش‌نمایش است و هیچ چیز نوشته نمی‌شود."""
+
+    apply: bool = False
+    faculty: str | None = None
+    department: str | None = None
+
+
+class GolestanSyncResponse(BaseModel):
+    mode: str
+    fetched: int
+    plan: dict
+    result: dict | None = None
+    conflicts: List[str] = []
+    skipped: List[str] = []
+
+
+@router.get("/golestan/status", response_model=GolestanStatus)
+async def golestan_status(session: AsyncSession = Depends(get_session)):
+    """آیا اتصال گلستان تنظیم شده است؟ (پیش‌نیاز دکمهٔ دریافت اساتید)"""
+    settings = GolestanSettings.from_env()
+    total = (await session.execute(select(func.count()).select_from(Teacher))).scalar_one()
+    hint = ""
+    if not settings.configured:
+        hint = (
+            "GOLESTAN_LOGIN و GOLESTAN_PASS را در /etc/university-scheduler.env (برای سرویس) "
+            "یا backend/.env (برای خط فرمان) بگذارید و سرویس را دوباره اجرا کنید."
+        )
+    return GolestanStatus(
+        configured=settings.configured,
+        url=settings.url,
+        sec_configured=bool(settings.sec),
+        proxy=mask_proxy(settings.proxy),
+        teachers_in_database=total,
+        hint=hint,
+    )
+
+
+@router.post("/golestan/sync", response_model=GolestanSyncResponse)
+async def golestan_sync(
+    payload: GolestanSyncRequest,
+    user: User = Depends(destructor),
+    session: AsyncSession = Depends(get_session),
+):
+    """فهرست کامل اساتید را از گلستان می‌خواند و (با apply) در پایگاه‌داده می‌نویسد.
+
+    بدون `apply` فقط تفاوت‌ها گزارش می‌شوند؛ رکوردی حذف نمی‌شود و
+    `max_sessions_per_week`/`is_active` هم تغییر نمی‌کنند.
+    """
+    settings = GolestanSettings.from_env()
+    if not settings.configured:
+        raise HTTPException(
+            503,
+            "نام کاربری/رمز وب‌سرویس گلستان تنظیم نشده است؛ "
+            "GOLESTAN_LOGIN و GOLESTAN_PASS را در /etc/university-scheduler.env "
+            "(برای سرویس) یا backend/.env (برای خط فرمان) بگذارید.",
+        )
+
+    filters: dict[int, tuple[str, str]] = {}
+    if payload.faculty:
+        filters[4] = (payload.faculty, payload.faculty)
+    if payload.department:
+        filters[6] = (payload.department, payload.department)
+
+    try:
+        rows = await fetch_teachers(settings, filters=filters or None)
+    except GolestanError as exc:
+        raise HTTPException(502, str(exc)) from exc
+
+    teachers = list((await session.execute(select(Teacher))).scalars().all())
+    plan = plan_sync(teachers, rows)
+    result = await apply_plan(session, plan) if payload.apply else None
+
+    return GolestanSyncResponse(
+        mode="apply" if payload.apply else "preview",
+        fetched=len(rows),
+        plan=plan.summary(),
+        result=result.summary() if result else None,
+        conflicts=(result.conflicts if result else plan.conflicts),
+        skipped=result.skipped if result else [],
+    )

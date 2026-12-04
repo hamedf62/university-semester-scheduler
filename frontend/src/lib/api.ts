@@ -32,8 +32,39 @@ export interface Classroom {
   type: string; faculty_id: number | null; is_active: boolean;
 }
 export interface Teacher {
-  id: number; name: string; code: string; faculty_id: number | null;
+  id: number; first_name: string; last_name: string; name: string;
+  code: string | null; national_code: string | null; department?: string | null;
+  faculty_id: number | null;
   max_sessions_per_week: number; is_active: boolean;
+}
+export interface TeacherInput {
+  first_name: string; last_name: string; code?: string | null;
+  national_code?: string | null; department?: string | null; faculty_id?: number | null;
+  max_sessions_per_week?: number; is_active?: boolean;
+}
+export interface GolestanStatus {
+  configured: boolean; url: string; sec_configured: boolean;
+  proxy: string | null; teachers_in_database: number; hint: string;
+}
+export interface GolestanSync {
+  mode: "preview" | "apply"; fetched: number;
+  plan: { sources: number; creates: number; updates: number; unchanged: number; conflicts: number };
+  result: { created: number; updated: number; unchanged: number; skipped: number; conflicts: number } | null;
+  conflicts: string[]; skipped: string[];
+}
+export interface TeacherOverview extends Teacher {
+  course_ids: number[]; temporary_code: boolean; sections: number; terms: number;
+}
+export interface ProjectTeacher extends Teacher {
+  windows: number; sections: number; max_sessions_override: number | null;
+}
+export interface Readiness {
+  teachers: number; teachers_with_hours: number; cohort_courses: number;
+  cohort_courses_without_teacher: number; sections: number; sections_without_teacher: number;
+}
+export interface CohortCourseRow {
+  group_id: number; course_id: number; course_name: string; units: number;
+  teacher_id: number | null; teacher_name: string; population: number;
 }
 export interface Group {
   id: number; name: string; code: string; program_id: number; entry_year: number;
@@ -93,6 +124,39 @@ export interface RunStatus { status: string; progress: number; stage: string; er
 export interface PrecheckItem { severity: string; code: string; message: string; section_id: number | null }
 export interface Me {
   id: number; username: string; display_name: string; role: string; faculty_id: number | null;
+  department?: string | null;
+}
+export interface ProgressDepartment {
+  department: string; teachers: number; with_availability: number; with_courses: number;
+  complete: number; percent: number; experts: string[];
+}
+export interface ProgressTeacher {
+  id: number; name: string; code: string | null; national_code: string | null;
+  department: string; faculty_id: number | null; is_active: boolean;
+  has_availability: boolean; courses: number; sections: number; in_term: boolean;
+  issues: string[];
+}
+export interface ProjectProgress {
+  project_id: number; project_name: string; department: string | null; percent: number;
+  ready: boolean;
+  totals: {
+    teachers: number; with_availability: number; with_courses: number; complete: number;
+    rooms: number; rooms_inactive: number; groups: number; groups_with_population: number;
+    cohort_rows: number; sections: number; sections_missing_teacher: number;
+    cohort_missing_teacher: number;
+  };
+  departments: ProgressDepartment[];
+  teachers: ProgressTeacher[];
+  blockers: string[];
+}
+export interface TermRoom {
+  id: number; name: string; code: string; capacity: number; type: string;
+  faculty_id: number | null; is_active: boolean; in_term_active: boolean; note: string;
+}
+export interface TermCohort {
+  id: number; name: string; code: string; program_id: number; program: string;
+  entry_year: number; current_semester: number; default_population: number;
+  population: number; is_overridden: boolean; note: string;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -149,13 +213,67 @@ export const api = {
     request<AvailabilityWindow[]>(`/teachers/${teacherId}/availability:parse?project_id=${projectId}`, {
       method: "POST", body: JSON.stringify({ text })
     }),
-  quickTeacher: (name: string, facultyId?: number | null) =>
-    request<Teacher>("/teachers/quick", {
-      method: "POST", body: JSON.stringify({ name, faculty_id: facultyId ?? null })
+  teacherCourses: (teacherId: number, projectId: number) =>
+    request<number[]>(`/teachers/${teacherId}/courses?project_id=${projectId}`),
+  setTeacherCourses: (teacherId: number, projectId: number, courseIds: number[]) =>
+    request<void>(`/teachers/${teacherId}/courses?project_id=${projectId}`, {
+      method: "PUT", body: JSON.stringify(courseIds)
     }),
-  teacherCourses: (teacherId: number) => request<number[]>(`/teachers/${teacherId}/courses`),
-  setTeacherCourses: (teacherId: number, courseIds: number[]) =>
-    request<void>(`/teachers/${teacherId}/courses`, { method: "PUT", body: JSON.stringify(courseIds) }),
+  progress: (projectId: number, department?: string) =>
+    request<ProjectProgress>(
+      `/progress/${projectId}${department ? `?department=${encodeURIComponent(department)}` : ""}`
+    ),
+  termRooms: (projectId: number) => request<TermRoom[]>(`/terms/${projectId}/rooms`),
+  setTermRoom: (projectId: number, roomId: number, isActive: boolean, note = "") =>
+    request<void>(`/terms/${projectId}/rooms/${roomId}`, {
+      method: "PUT", body: JSON.stringify({ is_active: isActive, note })
+    }),
+  termCohorts: (projectId: number) => request<TermCohort[]>(`/terms/${projectId}/cohorts`),
+  setTermCohorts: (
+    projectId: number,
+    rows: { group_id: number; population: number; note?: string }[]
+  ) =>
+    request<void>(`/terms/${projectId}/cohorts`, {
+      method: "PUT", body: JSON.stringify({ rows })
+    }),
+  setCourseTeachers: (projectId: number, courseId: number, teacherIds: number[]) =>
+    request<void>(`/terms/${projectId}/courses/${courseId}/teachers`, {
+      method: "PUT", body: JSON.stringify({ teacher_ids: teacherIds })
+    }),
+  teacherOverview: (q = "") =>
+    request<TeacherOverview[]>(`/teachers/overview${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  createTeacher: (body: TeacherInput) =>
+    request<Teacher>("/teachers", { method: "POST", body: JSON.stringify(body) }),
+  updateTeacher: (id: number, body: TeacherInput) =>
+    request<Teacher>(`/teachers/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  deleteTeacher: (id: number) => request<void>(`/teachers/${id}`, { method: "DELETE" }),
+  golestanStatus: () => request<GolestanStatus>("/teachers/golestan/status"),
+  syncGolestan: (apply: boolean) =>
+    request<GolestanSync>("/teachers/golestan/sync", {
+      method: "POST", body: JSON.stringify({ apply })
+    }),
+
+  projectTeachers: (projectId: number) =>
+    request<ProjectTeacher[]>(`/projects/${projectId}/teachers`),
+  addProjectTeachers: (projectId: number, teacherIds: number[]) =>
+    request<{ added: number; total: number }>(`/projects/${projectId}/teachers`, {
+      method: "POST", body: JSON.stringify({ teacher_ids: teacherIds })
+    }),
+  removeProjectTeacher: (projectId: number, teacherId: number) =>
+    request<void>(`/projects/${projectId}/teachers/${teacherId}`, { method: "DELETE" }),
+  readiness: (projectId: number) => request<Readiness>(`/projects/${projectId}/readiness`),
+  cohortCourses: (projectId: number, programId: number) =>
+    request<CohortCourseRow[]>(
+      `/expert/cohort-courses?project_id=${projectId}&program_id=${programId}`
+    ),
+  saveCohortCourses: (
+    projectId: number,
+    programId: number,
+    rows: { group_id: number; course_id: number; teacher_id: number; population: number }[]
+  ) =>
+    request<{ saved: number }>("/expert/cohort-courses", {
+      method: "PUT", body: JSON.stringify({ project_id: projectId, program_id: programId, rows })
+    }),
 
   cohorts: (programId: number) => request<Group[]>(`/cohorts?program_id=${programId}`),
   bulkCohorts: (programId: number, rows: { entry_year: number; entry_semester: number; population: number }[]) =>

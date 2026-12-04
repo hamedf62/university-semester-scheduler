@@ -113,11 +113,6 @@ async def seed() -> None:
         session.add_all(teachers)
         await session.commit()
 
-        for teacher in teachers:
-            for course in random.sample(courses, k=6):
-                session.add(TeacherCourse(teacher_id=teacher.id, course_id=course.id))
-        await session.commit()
-
         groups = []
         for program in programs:
             for entry in (1402, 1403, 1404):
@@ -136,6 +131,15 @@ async def seed() -> None:
         project = Project(name="برنامه نیمسال ۱۴۰۴-۱", term_id=term.id,
                           description="داده نمونه")
         session.add(project)
+        await session.commit()
+
+        for teacher in teachers:
+            for course in random.sample(courses, k=6):
+                session.add(
+                    TeacherCourse(
+                        project_id=project.id, teacher_id=teacher.id, course_id=course.id
+                    )
+                )
         await session.commit()
 
         for teacher in teachers:

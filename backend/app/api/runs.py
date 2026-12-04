@@ -11,6 +11,8 @@ from sqlmodel import delete, desc, select
 
 from app.db import engine, get_session
 from app.models import Assignment, Section, SolverRun, UnassignedSession
+from app.models.auth import Role
+from app.services.auth import require_role
 from app.services.instance_builder import build_instance
 from app.solver.goals import goal_value
 from app.solver.metrics import compute_metrics, normalise_goal_values
@@ -39,6 +41,8 @@ class RunRequest(BaseModel):
     total_seconds: float = 240.0
     workers: int = 0
     random_seed: int = 42
+    #: عبور از دروازهٔ آمادگی داده‌ها (فقط برای آزمایش).
+    force: bool = False
     enabled_goals: list[str] = [
         "unassigned",
         "teacher_gap",
@@ -59,12 +63,27 @@ class RunRequest(BaseModel):
         )
 
 
-@router.post("", status_code=202)
+@router.post("", status_code=202, dependencies=[Depends(require_role(Role.SCHEDULER))])
 async def start_run(
     payload: RunRequest,
     background: BackgroundTasks,
     session: AsyncSession = Depends(get_session),
 ):
+    from app.services.progress import term_progress
+
+    readiness = await term_progress(session, payload.project_id)
+    if not readiness["ready"] and not payload.force:
+        raise HTTPException(
+            409,
+            {
+                "message": (
+                    "داده‌های این ترم کامل نیست و برنامه‌ریزی قابل اعتماد نیست: "
+                    + " ".join(readiness["blockers"])
+                ),
+                "blockers": readiness["blockers"],
+                "percent": readiness["percent"],
+            },
+        )
     run_id = str(uuid.uuid4())
     row = SolverRun(
         project_id=payload.project_id,

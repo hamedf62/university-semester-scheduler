@@ -1,0 +1,249 @@
+"""به‌روزرسانی اسکیمای پایگاه‌دادهٔ در حال اجرا (SQLite/Postgres).
+
+استقرار این سامانه با `init_db()` (create_all) بالا می‌آید، نه با alembic؛
+پس تغییر ستون‌های موجود باید در زمان اجرا هم اعمال شود. این ماژول فقط
+کارهایی را می‌کند که `create_all` نمی‌تواند: افزودن ستون به جدول موجود و
+nullable کردن `teacher.code` در SQLite (که ALTER TABLE پشتیبانی نمی‌کند و
+بازسازی جدول لازم دارد). ایدمپوتنت است و در هر شروع سرور اجرا می‌شود.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import inspect, text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.services.teacher_identity import split_full_name
+
+_TEACHER_DDL_SQLITE = """
+CREATE TABLE teacher__new (
+    id INTEGER NOT NULL,
+    first_name VARCHAR NOT NULL DEFAULT '',
+    last_name VARCHAR NOT NULL DEFAULT '',
+    name VARCHAR NOT NULL DEFAULT '',
+    code VARCHAR,
+    national_code VARCHAR,
+    department VARCHAR NOT NULL DEFAULT '',
+    faculty_id INTEGER,
+    max_sessions_per_week INTEGER NOT NULL,
+    is_active BOOLEAN NOT NULL,
+    created_at DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    FOREIGN KEY(faculty_id) REFERENCES faculty (id)
+)
+"""
+
+
+async def ensure_schema(engine: AsyncEngine) -> None:
+    async with engine.connect() as conn:
+        dialect = conn.dialect.name
+        if dialect == "sqlite":
+            await _sqlite(conn)
+            await _sqlite_term_scoped(conn)
+        elif dialect == "postgresql":
+            await _postgres(conn)
+        await conn.commit()
+
+
+def _columns(sync_conn, table: str) -> set[str]:
+    inspector = inspect(sync_conn)
+    if table not in inspector.get_table_names():
+        return set()
+    return {column["name"] for column in inspector.get_columns(table)}
+
+
+async def _sqlite(conn) -> None:
+    columns = await conn.run_sync(_columns, "teacher")
+    if not columns:
+        return
+    await conn.execute(text("PRAGMA foreign_keys=OFF"))
+    if "first_name" not in columns:
+        # `code` در نسخهٔ قبلی NOT NULL بود و SQLite آن را شل نمی‌کند.
+        await conn.execute(text(_TEACHER_DDL_SQLITE))
+        await conn.execute(
+            text(
+                "INSERT INTO teacher__new "
+                "(id, first_name, last_name, name, code, national_code, department, faculty_id,"
+                " max_sessions_per_week, is_active, created_at) "
+                "SELECT id, '', '', name, code, NULL, '', faculty_id,"
+                " max_sessions_per_week, is_active, created_at FROM teacher"
+            )
+        )
+        await conn.execute(text("DROP TABLE teacher"))
+        await conn.execute(text("ALTER TABLE teacher__new RENAME TO teacher"))
+        # جدول از نو ساخته شد و ستون‌های جدید را دارد؛ ALTER دوباره خطا می‌دهد.
+        columns = columns | {"first_name", "last_name", "national_code", "department"}
+    if "department" not in columns:
+        await conn.execute(
+            text("ALTER TABLE teacher ADD COLUMN department VARCHAR NOT NULL DEFAULT ''")
+        )
+    await conn.execute(
+        text("CREATE INDEX IF NOT EXISTS ix_teacher_department ON teacher (department)")
+    )
+    await conn.execute(
+        text("CREATE UNIQUE INDEX IF NOT EXISTS ix_teacher_code ON teacher (code)")
+    )
+    await conn.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_teacher_national_code"
+            " ON teacher (national_code)"
+        )
+    )
+    for column in ("name", "first_name", "last_name"):
+        await conn.execute(
+            text(f"CREATE INDEX IF NOT EXISTS ix_teacher_{column} ON teacher ({column})")
+        )
+
+    cohort_columns = await conn.run_sync(_columns, "cohort_course")
+    if cohort_columns and "teacher_id" not in cohort_columns:
+        await conn.execute(
+            text("ALTER TABLE cohort_course ADD COLUMN teacher_id INTEGER REFERENCES teacher (id)")
+        )
+    if cohort_columns:
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_cohort_course_teacher_id"
+                " ON cohort_course (teacher_id)"
+            )
+        )
+
+    rows = (
+        await conn.execute(text("SELECT id, name FROM teacher WHERE first_name = ''"))
+    ).all()
+    for teacher_id, full_name in rows:
+        first, last = split_full_name(full_name or "")
+        await conn.execute(
+            text("UPDATE teacher SET first_name = :f, last_name = :l WHERE id = :i"),
+            {"f": first, "l": last, "i": teacher_id},
+        )
+    await conn.execute(text("PRAGMA foreign_keys=ON"))
+
+
+_TEACHER_COURSE_DDL_SQLITE = """
+CREATE TABLE teacher_course__new (
+    project_id INTEGER NOT NULL,
+    teacher_id INTEGER NOT NULL,
+    course_id INTEGER NOT NULL,
+    PRIMARY KEY (project_id, teacher_id, course_id),
+    FOREIGN KEY(project_id) REFERENCES project (id),
+    FOREIGN KEY(teacher_id) REFERENCES teacher (id),
+    FOREIGN KEY(course_id) REFERENCES course (id)
+)
+"""
+
+
+async def _sqlite_term_scoped(conn) -> None:
+    """`teacher_course` را ترم‌محور می‌کند و ستون‌های تازه را اضافه می‌کند."""
+    await conn.execute(text("PRAGMA foreign_keys=OFF"))
+    course_columns = await conn.run_sync(_columns, "teacher_course")
+    if course_columns and "project_id" not in course_columns:
+        await conn.execute(text(_TEACHER_COURSE_DDL_SQLITE))
+        await conn.execute(
+            text(
+                "INSERT INTO teacher_course__new (project_id, teacher_id, course_id) "
+                "SELECT COALESCE((SELECT MIN(id) FROM project), 0), teacher_id, course_id "
+                "FROM teacher_course"
+            )
+        )
+        await conn.execute(text("DROP TABLE teacher_course"))
+        await conn.execute(text("ALTER TABLE teacher_course__new RENAME TO teacher_course"))
+    if course_columns:
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_teacher_course_teacher_id"
+                " ON teacher_course (teacher_id)"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_teacher_course_course_id"
+                " ON teacher_course (course_id)"
+            )
+        )
+
+    user_columns = await conn.run_sync(_columns, "app_user")
+    if user_columns and "department" not in user_columns:
+        await conn.execute(
+            text("ALTER TABLE app_user ADD COLUMN department VARCHAR NOT NULL DEFAULT ''")
+        )
+    if user_columns:
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_app_user_department ON app_user (department)")
+        )
+    section_columns = await conn.run_sync(_columns, "section")
+    if section_columns and "is_schedulable" not in section_columns:
+        await conn.execute(
+            text("ALTER TABLE section ADD COLUMN is_schedulable BOOLEAN NOT NULL DEFAULT 1")
+        )
+    await conn.execute(text("PRAGMA foreign_keys=ON"))
+
+
+async def _postgres(conn) -> None:
+    await conn.execute(text("ALTER TABLE teacher ADD COLUMN IF NOT EXISTS first_name VARCHAR DEFAULT ''"))
+    await conn.execute(text("ALTER TABLE teacher ADD COLUMN IF NOT EXISTS last_name VARCHAR DEFAULT ''"))
+    await conn.execute(text("ALTER TABLE teacher ADD COLUMN IF NOT EXISTS national_code VARCHAR"))
+    await conn.execute(
+        text("ALTER TABLE teacher ADD COLUMN IF NOT EXISTS department VARCHAR DEFAULT ''")
+    )
+    await conn.execute(text("UPDATE teacher SET department = '' WHERE department IS NULL"))
+    await conn.execute(
+        text("CREATE INDEX IF NOT EXISTS ix_teacher_department ON teacher (department)")
+    )
+    await conn.execute(text("UPDATE teacher SET first_name = '' WHERE first_name IS NULL"))
+    await conn.execute(text("UPDATE teacher SET last_name = '' WHERE last_name IS NULL"))
+    await conn.execute(text("ALTER TABLE teacher ALTER COLUMN code DROP NOT NULL"))
+    await conn.execute(
+        text(
+            "ALTER TABLE section ADD COLUMN IF NOT EXISTS is_schedulable BOOLEAN NOT NULL DEFAULT TRUE"
+        )
+    )
+    await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_teacher_code ON teacher (code)"))
+    await conn.execute(
+        text("CREATE UNIQUE INDEX IF NOT EXISTS ix_teacher_national_code ON teacher (national_code)")
+    )
+    await conn.execute(
+        text("ALTER TABLE cohort_course ADD COLUMN IF NOT EXISTS teacher_id INTEGER REFERENCES teacher (id)")
+    )
+    await conn.execute(
+        text("CREATE INDEX IF NOT EXISTS ix_cohort_course_teacher_id ON cohort_course (teacher_id)")
+    )
+    await conn.execute(
+        text(
+            "ALTER TABLE teacher_course ADD COLUMN IF NOT EXISTS project_id INTEGER "
+            "REFERENCES project (id)"
+        )
+    )
+    await conn.execute(
+        text(
+            "UPDATE teacher_course SET project_id = (SELECT MIN(id) FROM project) "
+            "WHERE project_id IS NULL"
+        )
+    )
+    await conn.execute(text("ALTER TABLE teacher_course DROP CONSTRAINT IF EXISTS teacher_course_pkey"))
+    await conn.execute(
+        text(
+            "UPDATE teacher_course SET project_id = 0 WHERE project_id IS NULL"
+        )
+    )
+    await conn.execute(text("ALTER TABLE teacher_course ALTER COLUMN project_id SET NOT NULL"))
+    await conn.execute(
+        text("ALTER TABLE teacher_course ADD PRIMARY KEY (project_id, teacher_id, course_id)")
+    )
+    await conn.execute(
+        text("CREATE INDEX IF NOT EXISTS ix_teacher_course_teacher_id ON teacher_course (teacher_id)")
+    )
+    await conn.execute(
+        text("CREATE INDEX IF NOT EXISTS ix_teacher_course_course_id ON teacher_course (course_id)")
+    )
+    await conn.execute(
+        text("ALTER TABLE app_user ADD COLUMN IF NOT EXISTS department VARCHAR NOT NULL DEFAULT ''")
+    )
+    await conn.execute(
+        text("CREATE INDEX IF NOT EXISTS ix_app_user_department ON app_user (department)")
+    )
+    rows = (await conn.execute(text("SELECT id, name FROM teacher WHERE first_name = ''"))).all()
+    for teacher_id, full_name in rows:
+        first, last = split_full_name(full_name or "")
+        await conn.execute(
+            text("UPDATE teacher SET first_name = :f, last_name = :l WHERE id = :i"),
+            {"f": first, "l": last, "i": teacher_id},
+        )

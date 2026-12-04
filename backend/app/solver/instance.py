@@ -40,6 +40,10 @@ class Meeting:
     allowed_slots: tuple
     weeks: tuple
     degree: str = "bachelor"
+    #: استاد برای این درس در فهرست «دروس قابل تدریس» ثبت شده است.
+    teacher_qualified: bool = True
+    #: برای استاد در همین ترم ساعت حضور ثبت شده است.
+    teacher_has_windows: bool = True
 
 
 @dataclass(frozen=True)

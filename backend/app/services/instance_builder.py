@@ -5,17 +5,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models import (
-    Classroom,
     ClassroomUnavailability,
     Course,
+    ProjectTeacher,
     Section,
     StudentGroup,
     Teacher,
     TeacherAvailability,
+    TeacherCourse,
     TimeSlot,
 )
 from app.models.enums import RoomType
 from app.services.patterns import meeting_weeks
+from app.services.term_data import active_classrooms, group_populations
 from app.solver.instance import Instance, Meeting, Room, Slot
 
 
@@ -25,14 +27,13 @@ async def build_instance(session: AsyncSession, project_id: int) -> Instance:
         .scalars()
         .all()
     )
-    rooms = list(
-        (await session.execute(select(Classroom).where(Classroom.is_active))).scalars().all()
-    )
+    rooms = await active_classrooms(session, project_id)
     sections = list(
         (
             await session.execute(
                 select(Section)
                 .where(Section.project_id == project_id)
+                .where(Section.is_schedulable.is_(True))
                 .options(selectinload(Section.groups))
             )
         )
@@ -61,6 +62,27 @@ async def build_instance(session: AsyncSession, project_id: int) -> Instance:
     windows: dict[int, list] = {}
     for row in availability_rows:
         windows.setdefault(row.teacher_id, []).append(row)
+
+    # قابلیت تدریس و سقف جلسهٔ همین ترم: پیش‌بینی باید دقیقاً همان چیزی را
+    # ببیند که در صفحهٔ اساتید و «اساتید این ترم» ثبت شده است.
+    qualified = {
+        (link.teacher_id, link.course_id)
+        for link in (
+            await session.execute(
+                select(TeacherCourse).where(TeacherCourse.project_id == project_id)
+            )
+        ).scalars().all()
+    }
+    term_settings = {
+        row.teacher_id: row.max_sessions_per_week
+        for row in (
+            await session.execute(
+                select(ProjectTeacher).where(ProjectTeacher.project_id == project_id)
+            )
+        )
+        .scalars()
+        .all()
+    }
 
     unavailable_rows = (await session.execute(select(ClassroomUnavailability))).scalars().all()
     unavailable: dict[int, set] = {}
@@ -106,6 +128,10 @@ async def build_instance(session: AsyncSession, project_id: int) -> Instance:
                     allowed_slots=tuple(dict.fromkeys(allowed_slots)),
                     weeks=tuple(meet_weeks),
                     degree=degree,
+                    teacher_qualified=(section.teacher_id, course.id) in qualified
+                    if section.teacher_id
+                    else True,
+                    teacher_has_windows=bool(windows.get(section.teacher_id or 0)),
                 )
             )
 
@@ -124,8 +150,10 @@ async def build_instance(session: AsyncSession, project_id: int) -> Instance:
             )
             for r in rooms
         ),
-        teacher_max_sessions={t.id: t.max_sessions_per_week for t in teachers.values()},
-        group_population={g.id: g.population for g in groups.values()},
+        teacher_max_sessions={
+            t.id: (term_settings.get(t.id) or t.max_sessions_per_week) for t in teachers.values()
+        },
+        group_population=await group_populations(session, project_id),
     )
 
 

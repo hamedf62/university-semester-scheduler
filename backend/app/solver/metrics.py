@@ -103,7 +103,14 @@ def compute_metrics(instance, placements, room_assignments=None):
 
     # دورریز صندلی فقط از کلاسِ واقعاً تخصیص‌یافته محاسبه می‌شود؛ اگر نگاشت
     # اتاق‌ها داده نشده باشد، صفر می‌ماند تا عدد گمراه‌کننده ساخته نشود.
-    for key, room_id in (room_assignments or {}).items():
+    # `assign_rooms` فهرستی از RoomAssignment می‌دهد، ولی این تابع با نگاشت
+    # سادهٔ key→room_id هم کار می‌کند (تست‌ها و گزارش‌های سبک‌تر).
+    pairs = (
+        [(a.meeting_key, a.room_id) for a in room_assignments]
+        if isinstance(room_assignments, (list, tuple))
+        else list((room_assignments or {}).items())
+    )
+    for key, room_id in pairs:
         meeting = meetings.get(key)
         room = rooms.get(room_id)
         if meeting is None or room is None:

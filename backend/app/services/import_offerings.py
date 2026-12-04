@@ -35,6 +35,7 @@ from app.models import (
     UnassignedSession,
 )
 from app.models.enums import RoomType, SemesterType
+from app.services.teacher_identity import split_full_name
 from app.utils.jalali import from_jalali
 
 SLOT_TIMES = [
@@ -415,9 +416,15 @@ async def import_workbook(
     for index, name in enumerate(names, start=1):
         if name in existing_teachers:
             continue
+        first, last = split_full_name(name)
         teacher = Teacher(
-            name=name,
-            code=f"T{index:04d}",
+            first_name=first,
+            last_name=last,
+            name=f"{first} {last}".strip(),
+            # شمارهٔ استادیِ واقعی در فایل گلستان نیست؛ عدد ساختگی نمی‌سازیم و
+            # مدیر آموزش آن را در صفحهٔ اساتید تکمیل می‌کند.
+            code=None,
+            national_code=None,
             faculty_id=faculty.id,
             max_sessions_per_week=40,
             is_active=True,
@@ -564,12 +571,20 @@ async def import_workbook(
             links.append((teacher.id, course.id))
     existing_links = {
         (row.teacher_id, row.course_id)
-        for row in (await session.execute(select(TeacherCourse))).scalars().all()
+        for row in (
+            await session.execute(
+                select(TeacherCourse).where(TeacherCourse.project_id == project.id)
+            )
+        ).scalars().all()
     }
     for teacher_id, course_id in sorted(set(links)):
         if (teacher_id, course_id) in existing_links:
             continue
-        session.add(TeacherCourse(teacher_id=teacher_id, course_id=course_id))
+        session.add(
+            TeacherCourse(
+                project_id=project.id, teacher_id=teacher_id, course_id=course_id
+            )
+        )
     await session.commit()
 
     return ImportResult(

@@ -27,12 +27,18 @@ class User(SQLModel, table=True):
     display_name: str
     role: Role = Field(default=Role.DEPARTMENT_EXPERT)
     faculty_id: Optional[int] = Field(default=None, foreign_key="faculty.id")
+    #: گروه آموزشی کارشناس؛ گزارش پیشرفت ورود داده بر همین اساس تفکیک می‌شود.
+    department: str = Field(default="", index=True)
     is_active: bool = Field(default=True)
     created_at: datetime = Field(default_factory=utcnow)
 
 
 class CohortCourse(SQLModel, table=True):
-    """دروسی که یک گروه ورودی در یک نیمسال باید اخذ کند."""
+    """دروسی که یک گروه ورودی در یک نیمسال باید اخذ کند.
+
+    `teacher_id` استادِ همان گروه درس است: هیچ گروه درسی بدون استاد ساخته
+    نمی‌شود. یک درس می‌تواند برای گروه‌های مختلف استادان متفاوت داشته باشد.
+    """
 
     __tablename__ = "cohort_course"
 
@@ -40,4 +46,5 @@ class CohortCourse(SQLModel, table=True):
     project_id: int = Field(foreign_key="project.id", index=True)
     group_id: int = Field(foreign_key="studentgroup.id", index=True)
     course_id: int = Field(foreign_key="course.id", index=True)
+    teacher_id: Optional[int] = Field(default=None, foreign_key="teacher.id", index=True)
     population: int = Field(ge=1)

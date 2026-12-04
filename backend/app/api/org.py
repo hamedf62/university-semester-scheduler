@@ -5,16 +5,26 @@ from sqlmodel import select
 from app.api.crud import build_crud_router
 from app.db import get_session
 from app.models import Faculty, Program, Term, TermHoliday
-from app.schemas.org import ProgramRead, ProgramWrite, TermRead, TermWrite
+from app.models.auth import Role
+from app.schemas.org import (
+    FacultyRead,
+    FacultyWrite,
+    ProgramRead,
+    ProgramWrite,
+    TermRead,
+    TermWrite,
+)
+from app.services.auth import require_role
 from app.utils.jalali import from_jalali, to_jalali
 
 faculty_router = build_crud_router(
     model=Faculty,
-    read_model=__import__("app.schemas.org", fromlist=["FacultyRead"]).FacultyRead,
-    write_model=__import__("app.schemas.org", fromlist=["FacultyWrite"]).FacultyWrite,
+    read_model=FacultyRead,
+    write_model=FacultyWrite,
     prefix="/faculties",
     tag="Faculties",
     search_fields=("name", "code"),
+    write_roles=(Role.SCHEDULER, Role.EDUCATION_ADMIN),
 )
 program_router = build_crud_router(
     model=Program,
@@ -23,9 +33,11 @@ program_router = build_crud_router(
     prefix="/programs",
     tag="Programs",
     search_fields=("name", "code"),
+    write_roles=(Role.SCHEDULER, Role.EDUCATION_ADMIN),
 )
 
 term_router = APIRouter(prefix="/terms", tags=["Terms"])
+_term_writer = require_role(Role.SCHEDULER, Role.EDUCATION_ADMIN)
 
 
 @term_router.get("")
@@ -34,7 +46,7 @@ async def list_terms(session: AsyncSession = Depends(get_session)):
     return [TermRead.model_validate(row).model_dump() for row in rows]
 
 
-@term_router.post("", status_code=201)
+@term_router.post("", status_code=201, dependencies=[Depends(_term_writer)])
 async def create_term(payload: TermWrite, session: AsyncSession = Depends(get_session)):
     row = Term(**payload.to_columns())
     session.add(row)
@@ -43,7 +55,7 @@ async def create_term(payload: TermWrite, session: AsyncSession = Depends(get_se
     return TermRead.model_validate(row).model_dump()
 
 
-@term_router.put("/{term_id}")
+@term_router.put("/{term_id}", dependencies=[Depends(_term_writer)])
 async def update_term(
     term_id: int, payload: TermWrite, session: AsyncSession = Depends(get_session)
 ):
@@ -71,7 +83,7 @@ async def list_holidays(term_id: int, session: AsyncSession = Depends(get_sessio
     ]
 
 
-@term_router.post("/{term_id}/holidays", status_code=201)
+@term_router.post("/{term_id}/holidays", status_code=201, dependencies=[Depends(_term_writer)])
 async def add_holiday(
     term_id: int,
     date_jalali: str,

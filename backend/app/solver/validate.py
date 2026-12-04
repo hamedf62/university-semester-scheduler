@@ -56,11 +56,26 @@ def validate(instance: Instance) -> list[Problem]:
             )
         if meeting.teacher_id is None:
             add(
-                WARNING,
+                BLOCKING,
                 "no_teacher",
-                f"«{label}» استاد ندارد؛ تعارض استاد برای آن اعمال نمی‌شود.",
+                f"«{label}» استاد ندارد؛ تا استاد انتخاب نشود برنامه‌ریزی ممکن نیست.",
                 meeting.section_id,
             )
+        else:
+            if not meeting.teacher_qualified:
+                add(
+                    BLOCKING,
+                    "teacher_not_qualified",
+                    f"«{label}» استادش برای این درس تعریف نشده است؛ در صفحهٔ اساتید دروس او را ثبت کنید.",
+                    meeting.section_id,
+                )
+            if not meeting.teacher_has_windows:
+                add(
+                    BLOCKING,
+                    "no_teacher_hours",
+                    f"«{label}» استادش در این ترم ساعت حضور ندارد؛ پیش از برنامه‌ریزی ساعت‌های او را وارد کنید.",
+                    meeting.section_id,
+                )
         if not meeting.group_ids:
             add(
                 WARNING,

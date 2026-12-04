@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { api } from "./lib/api";
+import { ROLE_LABELS } from "./lib/roles";
 import { LoginPage } from "./pages/LoginPage";
 import { TermsPage } from "./pages/TermsPage";
 import { CatalogPage } from "./pages/CatalogPage";
+import { TeachersPage } from "./pages/TeachersPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { ProjectPage } from "./pages/ProjectPage";
 import { SetupPage } from "./pages/SetupPage";
@@ -11,16 +13,10 @@ import { ReportPage } from "./pages/ReportPage";
 
 const links = [
   { to: "/projects", label: "پروژه‌ها" },
+  { to: "/teachers", label: "اساتید" },
   { to: "/terms", label: "نیمسال‌ها" },
   { to: "/catalog", label: "دروس و منابع" }
 ];
-
-const ROLE_LABELS: Record<string, string> = {
-  scheduler: "مدیر برنامه‌ریزی",
-  department_expert: "کارشناس گروه",
-  education_admin: "مدیر آموزش",
-  viewer: "بازدیدکننده"
-};
 
 export function App() {
   const me = useQuery({ queryKey: ["me"], queryFn: api.me, retry: false });
@@ -78,6 +74,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<Navigate to="/projects" replace />} />
           <Route path="/terms" element={<TermsPage />} />
+          <Route path="/teachers" element={<TeachersPage />} />
           <Route path="/catalog" element={<CatalogPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/projects/:projectId" element={<ProjectPage />} />
