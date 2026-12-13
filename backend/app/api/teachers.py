@@ -17,7 +17,7 @@ from app.models import (
 from app.models.auth import CohortCourse, Role, User
 from app.models.teaching import Section
 from app.schemas.catalog import TeacherOverview, TeacherRead, TeacherWrite
-from app.services.auth import current_user, require_role
+from app.services.auth import can_edit_teacher, current_user, require_role
 from app.services.availability_parser import parse_availability
 from app.services.golestan import (
     GolestanError,
@@ -27,6 +27,7 @@ from app.services.golestan import (
     mask_proxy,
     plan_sync,
 )
+from app.services.teacher_accounts import provision_teacher_accounts
 from app.services.teacher_identity import (
     is_temporary_code,
     normalise,
@@ -37,9 +38,13 @@ from app.services.teacher_identity import (
 router = APIRouter(prefix="/teachers", tags=["Teachers"])
 
 #: هر سه نقش علمی/آموزشی می‌توانند استاد وارد کنند.
-_MANAGERS = (Role.SCHEDULER, Role.EDUCATION_ADMIN, Role.DEPARTMENT_EXPERT)
+_MANAGERS = (Role.SCHEDULER, Role.DEPARTMENT_HEAD, Role.DEPARTMENT_EXPERT)
 manager = require_role(*_MANAGERS)
-destructor = require_role(Role.SCHEDULER, Role.EDUCATION_ADMIN)
+destructor = require_role(Role.SCHEDULER)
+#: به‌روزرسانی فهرست اساتید از گلستان: مدیر سامانه (ارشد) و مدیر آموزش.
+syncer = require_role(Role.SCHEDULER, Role.EDUCATION_ADMIN)
+#: فهرست اساتید حاوی کد ملی (= رمز پیش‌فرض) است؛ نقش «استاد» نباید آن را ببیند.
+viewer = require_role(*_MANAGERS, Role.EDUCATION_ADMIN)
 
 
 def _payload_identity(payload: TeacherWrite) -> dict:
@@ -97,6 +102,7 @@ async def teacher_overview(
     active: Optional[bool] = None,
     project_id: Optional[int] = None,
     limit: int = Query(1000, ge=1, le=2000),
+    _: User = Depends(viewer),
     session: AsyncSession = Depends(get_session),
 ):
     """فهرست مدیریت اساتید به‌همراه دروس قابل تدریس و بار آموزشی.
@@ -163,6 +169,7 @@ async def list_teachers(
     page: int = Query(1, ge=1),
     size: int = Query(50, ge=1, le=1000),
     q: Optional[str] = None,
+    _: User = Depends(viewer),
     session: AsyncSession = Depends(get_session),
 ):
     return await _page(session, page, size, q)
@@ -202,7 +209,9 @@ async def _page(session: AsyncSession, page: int, size: int, q: str | None):
 
 
 @router.get("/{teacher_id}", response_model=TeacherRead)
-async def get_teacher(teacher_id: int, session: AsyncSession = Depends(get_session)):
+async def get_teacher(
+    teacher_id: int, _: User = Depends(viewer), session: AsyncSession = Depends(get_session)
+):
     teacher = await session.get(Teacher, teacher_id)
     if teacher is None:
         raise HTTPException(404, "استاد پیدا نشد.")
@@ -326,17 +335,24 @@ async def get_availability(
     ]
 
 
+async def _require_availability_access(session, user: User, teacher_id: int) -> None:
+    """مدیر سامانه، خودِ استاد، و مدیر گروه/کارشناسِ رشتهٔ او حضور را ویرایش می‌کنند."""
+    if not await can_edit_teacher(session, user, teacher_id):
+        raise HTTPException(403, "اجازهٔ ویرایش برنامهٔ حضور این استاد را ندارید.")
+
+
 @router.put("/{teacher_id}/availability", status_code=204)
 async def replace_availability(
     teacher_id: int,
     project_id: int,
     windows: List[AvailabilityWindow],
-    user: User = Depends(manager),
+    user: User = Depends(current_user),
     session: AsyncSession = Depends(get_session),
 ):
     teacher = await session.get(Teacher, teacher_id)
     if teacher is None:
         raise HTTPException(404, "استاد پیدا نشد.")
+    await _require_availability_access(session, user, teacher_id)
     await set_windows(session, teacher_id, project_id, windows)
     await ensure_project_teacher(session, project_id, teacher_id)
     await session.commit()
@@ -415,9 +431,10 @@ async def parse_and_store_availability(
     teacher_id: int,
     project_id: int,
     payload: AvailabilityParseRequest,
-    user: User = Depends(manager),
+    user: User = Depends(current_user),
     session: AsyncSession = Depends(get_session),
 ):
+    await _require_availability_access(session, user, teacher_id)
     windows = parse_availability(payload.text)
     if not windows:
         raise HTTPException(422, "هیچ پنجرهٔ معتبری پیدا نشد. مثال: یکشنبه‌ها ۱۲ تا ۲۰")
@@ -452,6 +469,7 @@ class GolestanSyncResponse(BaseModel):
     fetched: int
     plan: dict
     result: dict | None = None
+    accounts: dict | None = None
     conflicts: List[str] = []
     skipped: List[str] = []
 
@@ -480,7 +498,7 @@ async def golestan_status(session: AsyncSession = Depends(get_session)):
 @router.post("/golestan/sync", response_model=GolestanSyncResponse)
 async def golestan_sync(
     payload: GolestanSyncRequest,
-    user: User = Depends(destructor),
+    user: User = Depends(syncer),
     session: AsyncSession = Depends(get_session),
 ):
     """فهرست کامل اساتید را از گلستان می‌خواند و (با apply) در پایگاه‌داده می‌نویسد.
@@ -511,8 +529,10 @@ async def golestan_sync(
     teachers = list((await session.execute(select(Teacher))).scalars().all())
     plan = plan_sync(teachers, rows)
     result = await apply_plan(session, plan) if payload.apply else None
+    accounts = await provision_teacher_accounts(session) if payload.apply else None
 
     return GolestanSyncResponse(
+        accounts=accounts.summary() if accounts else None,
         mode="apply" if payload.apply else "preview",
         fetched=len(rows),
         plan=plan.summary(),

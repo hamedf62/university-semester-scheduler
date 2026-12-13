@@ -2,10 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { api, type Me } from "./api";
 
 export const ROLE_LABELS: Record<string, string> = {
-  scheduler: "مدیر برنامه‌ریزی",
-  department_expert: "کارشناس گروه",
+  scheduler: "مدیر سامانه",
   education_admin: "مدیر آموزش",
-  viewer: "بازدیدکننده"
+  department_head: "مدیر گروه",
+  department_expert: "کارشناس گروه",
+  teacher: "استاد"
 };
 
 /** نقش کاربر جاری (از کش react-query؛ در App یک‌بار گرفته شده است). */
@@ -13,12 +14,61 @@ export function useMe(): Me | undefined {
   return useQuery({ queryKey: ["me"], queryFn: api.me, retry: false }).data;
 }
 
+const DEPT = ["department_head", "department_expert"];
+
 /** ورود اطلاعات پایه: استاد، گروه دانشجو، دروس گروه‌ها. */
 export function canEditContent(me?: Me): boolean {
-  return !!me && ["scheduler", "education_admin", "department_expert"].includes(me.role);
+  return !!me && ["scheduler", ...DEPT].includes(me.role);
 }
 
-/** فقط مدیر برنامه‌ریزی مجاز به برنامه‌ریزی و اجرای حل‌کننده است. */
+/** فقط مدیر سامانه مجاز به اجرای بهینه‌سازی و مدیریت کاربران است. */
 export function canPlan(me?: Me): boolean {
   return me?.role === "scheduler";
+}
+
+/** دریافت/به‌روزرسانی فهرست اساتید از گلستان: مدیر سامانه و مدیر آموزش. */
+export function canSyncGolestan(me?: Me): boolean {
+  return !!me && ["scheduler", "education_admin"].includes(me.role);
+}
+
+export function isAdmin(me?: Me): boolean {
+  return me?.role === "scheduler";
+}
+
+/** انتخاب دروس قابل ارائهٔ ترم. */
+export function canChooseOfferings(me?: Me): boolean {
+  return !!me && ["scheduler", ...DEPT].includes(me.role);
+}
+
+/** منوی هر نقش: [مسیر، عنوان]. */
+export function navFor(me: Me): { to: string; label: string }[] {
+  const role = me.role;
+  const links: { to: string; label: string }[] = [];
+  if (role === "scheduler") {
+    links.push(
+      { to: "/projects", label: "پروژه‌ها" },
+      { to: "/terms", label: "نیمسال‌ها" },
+      { to: "/catalog", label: "دروس و منابع" },
+      { to: "/teachers", label: "اساتید" }
+    );
+  }
+  if (DEPT.includes(role)) {
+    links.push({ to: "/projects", label: "ترم‌ها" }, { to: "/teachers", label: "اساتید" });
+  }
+  if (canChooseOfferings(me)) links.push({ to: "/offerings", label: "دروس قابل ارائه" });
+  if (["scheduler", ...DEPT].includes(role) || me.teacher_id) {
+    links.push({ to: "/availability", label: me.teacher_id && role === "teacher" ? "برنامهٔ حضور من" : "برنامهٔ حضور اساتید" });
+  }
+  if (role === "education_admin") {
+    links.push({ to: "/projects", label: "ترم‌ها" }, { to: "/teachers", label: "اساتید" });
+  }
+  links.push({ to: "/schedule", label: "برنامهٔ هفتگی" });
+  if (role === "scheduler") links.push({ to: "/admin/users", label: "پنل مدیریت" });
+  const seen = new Set<string>();
+  return links.filter((l) => (seen.has(l.to) ? false : (seen.add(l.to), true)));
+}
+
+/** مسیرهای مجاز هر نقش (برای محافظت از دسترسی مستقیم با URL). */
+export function homeFor(me: Me): string {
+  return navFor(me)[0]?.to ?? "/schedule";
 }

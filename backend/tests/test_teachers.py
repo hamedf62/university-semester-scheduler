@@ -107,8 +107,12 @@ async def test_expert_and_education_admin_can_create_teachers(scheduler_client, 
     await login_as(client, session, "expert", Role.DEPARTMENT_EXPERT)
     assert _create(client, code="A2").status_code == 201
 
-    await login_as(client, session, "education", Role.EDUCATION_ADMIN)
+    await login_as(client, session, "head", Role.DEPARTMENT_HEAD)
     assert _create(client, code="A3").status_code == 201
+
+    # مدیر آموزش فقط‌خواندنی است.
+    await login_as(client, session, "education", Role.EDUCATION_ADMIN)
+    assert _create(client, code="A4").status_code == 403
 
 
 def test_expert_cannot_delete_teacher(expert_client):

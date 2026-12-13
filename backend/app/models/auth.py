@@ -10,11 +10,15 @@ def utcnow() -> datetime:
 
 
 class Role(str, Enum):
-    #: مدیر آموزش — تعریف کلاس‌های فیزیکی هر دانشکده
+    #: مدیر آموزش — مشاهدهٔ برنامهٔ هفتگی (فقط‌خواندنی)
     EDUCATION_ADMIN = "education_admin"
+    #: مدیر گروه — انتخاب دروس ارائه‌شده و تکمیل حضور اساتید رشته‌های خود
+    DEPARTMENT_HEAD = "department_head"
+    #: استاد — ثبت برنامهٔ حضور هفتگی خودش
+    TEACHER = "teacher"
     #: کارشناس گروه — گروه‌های ورودی، دروس ترم و اساتید
     DEPARTMENT_EXPERT = "department_expert"
-    #: مسئول برنامه‌ریزی — اجرای حل و مشاهدهٔ همه‌چیز
+    #: مدیر سامانه (مقدار قدیمی scheduler) — همه‌چیز؛ تنها نقش مجاز به بهینه‌سازی
     SCHEDULER = "scheduler"
 
 
@@ -29,8 +33,32 @@ class User(SQLModel, table=True):
     faculty_id: Optional[int] = Field(default=None, foreign_key="faculty.id")
     #: گروه آموزشی کارشناس؛ گزارش پیشرفت ورود داده بر همین اساس تفکیک می‌شود.
     department: str = Field(default="", index=True)
+    #: اتصال اختیاری کاربر به یک استاد؛ پنل «برنامهٔ حضور من» با همین باز می‌شود.
+    teacher_id: Optional[int] = Field(default=None, foreign_key="teacher.id", index=True)
     is_active: bool = Field(default=True)
+    #: حساب‌های ساخته‌شده با رمز پیش‌فرض (کد ملی) تا اولین تغییر رمز علامت می‌خورند.
+    must_change_password: bool = Field(default=False)
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class UserProgram(SQLModel, table=True):
+    """رشته‌هایی که مدیر گروه/کارشناس به آن‌ها دسترسی دارد."""
+
+    __tablename__ = "user_program"
+
+    user_id: int = Field(foreign_key="app_user.id", primary_key=True)
+    program_id: int = Field(foreign_key="program.id", primary_key=True, index=True)
+
+
+class TermCourse(SQLModel, table=True):
+    """درس قابل ارائه در یک ترم (هر ترم = یک پروژه، جدا از ترم‌های دیگر)."""
+
+    __tablename__ = "term_course"
+
+    project_id: int = Field(foreign_key="project.id", primary_key=True)
+    course_id: int = Field(foreign_key="course.id", primary_key=True, index=True)
+    selected_by: Optional[int] = Field(default=None, foreign_key="app_user.id")
+    updated_at: datetime = Field(default_factory=utcnow)
 
 
 class CohortCourse(SQLModel, table=True):

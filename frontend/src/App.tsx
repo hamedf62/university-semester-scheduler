@@ -1,7 +1,8 @@
+import type React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { api } from "./lib/api";
-import { ROLE_LABELS } from "./lib/roles";
+import { ROLE_LABELS, homeFor, navFor } from "./lib/roles";
 import { LoginPage } from "./pages/LoginPage";
 import { TermsPage } from "./pages/TermsPage";
 import { CatalogPage } from "./pages/CatalogPage";
@@ -10,15 +11,14 @@ import { ProjectsPage } from "./pages/ProjectsPage";
 import { ProjectPage } from "./pages/ProjectPage";
 import { SetupPage } from "./pages/SetupPage";
 import { ReportPage } from "./pages/ReportPage";
-
-const links = [
-  { to: "/projects", label: "پروژه‌ها" },
-  { to: "/teachers", label: "اساتید" },
-  { to: "/terms", label: "نیمسال‌ها" },
-  { to: "/catalog", label: "دروس و منابع" }
-];
+import { AdminUsersPage } from "./pages/AdminUsersPage";
+import { OfferingsPage } from "./pages/OfferingsPage";
+import { MyAvailabilityPage } from "./pages/MyAvailabilityPage";
+import { PasswordDialog } from "./components/PasswordDialog";
+import { SchedulePage } from "./pages/SchedulePage";
 
 export function App() {
+  const [pwOpen, setPwOpen] = useState(false);
   const me = useQuery({ queryKey: ["me"], queryFn: api.me, retry: false });
 
   if (me.isLoading) {
@@ -27,6 +27,11 @@ export function App() {
   if (me.isError || !me.data) {
     return <LoginPage />;
   }
+
+  const links = navFor(me.data);
+  const allowed = new Set(links.map((l) => l.to));
+  const guard = (path: string, element: React.ReactElement) =>
+    allowed.has(path) ? element : <Navigate to={homeFor(me.data)} replace />;
 
   return (
     <div className="min-h-screen bg-base-200">
@@ -60,6 +65,9 @@ export function App() {
             </span>
           )}
         </div>
+        <button className="btn btn-sm btn-ghost text-primary-content" onClick={() => setPwOpen(true)}>
+          تغییر رمز
+        </button>
         <button
           className="btn btn-sm btn-ghost text-primary-content"
           onClick={async () => {
@@ -70,16 +78,28 @@ export function App() {
           خروج
         </button>
       </header>
+      {me.data.must_change_password && (
+        <div className="alert alert-warning rounded-none py-2 text-sm">
+          <span>رمز شما هنوز کد ملی است.</span>
+          <button className="btn btn-xs" onClick={() => setPwOpen(true)}>تغییر رمز</button>
+        </div>
+      )}
+      {pwOpen && <PasswordDialog firstTime={!!me.data.must_change_password} onClose={() => setPwOpen(false)} />}
       <main className="p-6 max-w-[1500px] mx-auto">
         <Routes>
-          <Route path="/" element={<Navigate to="/projects" replace />} />
-          <Route path="/terms" element={<TermsPage />} />
-          <Route path="/teachers" element={<TeachersPage />} />
-          <Route path="/catalog" element={<CatalogPage />} />
-          <Route path="/projects" element={<ProjectsPage />} />
-          <Route path="/projects/:projectId" element={<ProjectPage />} />
-          <Route path="/projects/:projectId/setup" element={<SetupPage />} />
-          <Route path="/projects/:projectId/runs/:runId" element={<ReportPage />} />
+          <Route path="/" element={<Navigate to={homeFor(me.data)} replace />} />
+          <Route path="/terms" element={guard("/terms", <TermsPage />)} />
+          <Route path="/teachers" element={guard("/teachers", <TeachersPage />)} />
+          <Route path="/catalog" element={guard("/catalog", <CatalogPage />)} />
+          <Route path="/projects" element={guard("/projects", <ProjectsPage />)} />
+          <Route path="/projects/:projectId" element={guard("/projects", <ProjectPage />)} />
+          <Route path="/projects/:projectId/setup" element={guard("/projects", <SetupPage />)} />
+          <Route path="/projects/:projectId/runs/:runId" element={guard("/projects", <ReportPage />)} />
+          <Route path="/offerings" element={guard("/offerings", <OfferingsPage />)} />
+          <Route path="/availability" element={guard("/availability", <MyAvailabilityPage />)} />
+          <Route path="/schedule" element={guard("/schedule", <SchedulePage />)} />
+          <Route path="/admin/users" element={guard("/admin/users", <AdminUsersPage />)} />
+          <Route path="*" element={<Navigate to={homeFor(me.data)} replace />} />
         </Routes>
       </main>
     </div>

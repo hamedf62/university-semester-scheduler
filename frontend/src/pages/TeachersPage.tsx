@@ -4,7 +4,7 @@ import {
   api, type Course, type Faculty, type GolestanSync, type TeacherInput, type TeacherOverview
 } from "../lib/api";
 import { fa } from "../lib/format";
-import { canEditContent, useMe } from "../lib/roles";
+import { canEditContent, canSyncGolestan, useMe } from "../lib/roles";
 
 type Filter = "all" | "no-id" | "no-course" | "inactive";
 
@@ -198,14 +198,18 @@ export function TeachersPage() {
             شناسهٔ یکتای هر استاد است و دروس قابل تدریس او پیش از برنامه‌ریزی تعیین می‌شود.
           </p>
         </div>
-        {editable && (
+        {(editable || canSyncGolestan(me)) && (
           <div className="flex flex-wrap gap-2">
-            <button className="btn btn-outline btn-sm" onClick={openGolestan}>
-              دریافت از گلستان
-            </button>
-            <button className="btn btn-primary btn-sm" onClick={openCreate}>
-              + استاد جدید
-            </button>
+            {canSyncGolestan(me) && (
+              <button className="btn btn-outline btn-sm" onClick={openGolestan}>
+                دریافت از گلستان
+              </button>
+            )}
+            {editable && (
+              <button className="btn btn-primary btn-sm" onClick={openCreate}>
+                + استاد جدید
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -537,12 +541,16 @@ export function TeachersPage() {
                 <p className="text-sm">
                   اعمال شد: {fa(glResult.result.created)} ثبت، {fa(glResult.result.updated)} به‌روزرسانی
                   {glResult.result.skipped > 0 && `، ${fa(glResult.result.skipped)} رد‌شده`}.
+                  {glResult.accounts && ` ${fa(glResult.accounts.created)} حساب ورود جدید برای اساتید ساخته شد (نام کاربری و رمز اولیه: کد ملی).`}
                 </p>
               )}
 
-              {(glResult.conflicts.length > 0 || glResult.skipped.length > 0) && (
+              {(glResult.conflicts.length > 0 || glResult.skipped.length > 0 || (glResult.accounts?.conflicts.length ?? 0) > 0) && (
                 <div className="max-h-40 overflow-y-auto rounded-box border border-base-300 p-2 text-xs">
                   {glResult.conflicts.map((line) => (
+                    <p key={line} className="text-warning">! {line}</p>
+                  ))}
+                  {glResult.accounts?.conflicts.map((line) => (
                     <p key={line} className="text-warning">! {line}</p>
                   ))}
                   {glResult.skipped.map((line) => (

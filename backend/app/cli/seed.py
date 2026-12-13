@@ -12,7 +12,7 @@ from app.models import (
     Classroom, Course, Faculty, Program, Project, Section, SectionGroup,
     StudentGroup, Teacher, TeacherAvailability, TeacherCourse, Term, TimeSlot,
 )
-from app.models.auth import Role, User
+from app.models.auth import Role, User, UserProgram
 from app.models.enums import Degree, RoomType, SemesterType
 from app.services.auth import hash_password
 
@@ -193,18 +193,25 @@ async def seed() -> None:
                     created += 1
         await session.commit()
 
-        session.add_all(
-            [
-                User(username="scheduler", password_hash=hash_password("pass1234"),
-                     display_name="مسئول برنامه‌ریزی", role=Role.SCHEDULER),
-                User(username="admin", password_hash=hash_password("pass1234"),
-                     display_name="مدیر آموزش", role=Role.EDUCATION_ADMIN,
-                     faculty_id=faculties[0].id),
-                User(username="expert", password_hash=hash_password("pass1234"),
-                     display_name="کارشناس مدیریت صنعتی", role=Role.DEPARTMENT_EXPERT,
-                     faculty_id=faculties[1].id),
-            ]
-        )
+        users = [
+            User(username="scheduler", password_hash=hash_password("pass1234"),
+                 display_name="مدیر سامانه", role=Role.SCHEDULER),
+            User(username="admin", password_hash=hash_password("pass1234"),
+                 display_name="مدیر آموزش", role=Role.EDUCATION_ADMIN,
+                 faculty_id=faculties[0].id),
+            User(username="head", password_hash=hash_password("pass1234"),
+                 display_name="مدیر گروه", role=Role.DEPARTMENT_HEAD,
+                 faculty_id=faculties[0].id, teacher_id=teachers[0].id),
+            User(username="expert", password_hash=hash_password("pass1234"),
+                 display_name="کارشناس مدیریت صنعتی", role=Role.DEPARTMENT_EXPERT,
+                 faculty_id=faculties[1].id),
+            User(username="teacher", password_hash=hash_password("pass1234"),
+                 display_name="استاد", role=Role.TEACHER, teacher_id=teachers[1].id),
+        ]
+        session.add_all(users)
+        await session.flush()
+        session.add(UserProgram(user_id=users[2].id, program_id=programs[0].id))
+        session.add(UserProgram(user_id=users[3].id, program_id=programs[1].id))
         await session.commit()
 
         print(

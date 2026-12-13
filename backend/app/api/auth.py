@@ -28,6 +28,8 @@ class UserRead(BaseModel):
     display_name: str
     role: str
     faculty_id: int | None
+    teacher_id: int | None = None
+    must_change_password: bool = False
 
     @classmethod
     def of(cls, user: User) -> "UserRead":
@@ -37,6 +39,8 @@ class UserRead(BaseModel):
             display_name=user.display_name,
             role=user.role.value if hasattr(user.role, "value") else str(user.role),
             faculty_id=user.faculty_id,
+            teacher_id=user.teacher_id,
+            must_change_password=user.must_change_password,
         )
 
 
@@ -104,3 +108,29 @@ async def list_users(
 ):
     rows = (await session.execute(select(User))).scalars().all()
     return [UserRead.of(row) for row in rows]
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@router.post("/change-password", response_model=UserRead)
+async def change_password(
+    payload: ChangePasswordRequest,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """هر کاربر رمز خودش را عوض می‌کند (استادان پس از اولین ورود)."""
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(400, "رمز فعلی نادرست است.")
+    if len(payload.new_password) < 6:
+        raise HTTPException(422, "رمز جدید باید دست‌کم ۶ نویسه باشد.")
+    if payload.new_password == payload.current_password:
+        raise HTTPException(422, "رمز جدید باید با رمز فعلی متفاوت باشد.")
+    user.password_hash = hash_password(payload.new_password)
+    user.must_change_password = False
+    session.add(user)
+    await session.commit()
+    await session.refresh(user)
+    return UserRead.of(user)

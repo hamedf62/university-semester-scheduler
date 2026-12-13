@@ -22,10 +22,10 @@ from app.models import (
     TeacherCourse,
 )
 from app.models.auth import Role, User
-from app.services.auth import require_role
+from app.services.auth import DATA_ENTRY_ROLES, require_role
 
 router = APIRouter(prefix="/terms", tags=["Term data"])
-staff = require_role(Role.SCHEDULER, Role.EDUCATION_ADMIN, Role.DEPARTMENT_EXPERT)
+staff = require_role(*DATA_ENTRY_ROLES)
 
 
 async def _project(session: AsyncSession, project_id: int) -> Project:

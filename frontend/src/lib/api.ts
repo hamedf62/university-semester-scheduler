@@ -50,6 +50,7 @@ export interface GolestanSync {
   mode: "preview" | "apply"; fetched: number;
   plan: { sources: number; creates: number; updates: number; unchanged: number; conflicts: number };
   result: { created: number; updated: number; unchanged: number; skipped: number; conflicts: number } | null;
+  accounts: { created: number; existing: number; conflicts: string[] } | null;
   conflicts: string[]; skipped: string[];
 }
 export interface TeacherOverview extends Teacher {
@@ -124,8 +125,23 @@ export interface RunStatus { status: string; progress: number; stage: string; er
 export interface PrecheckItem { severity: string; code: string; message: string; section_id: number | null }
 export interface Me {
   id: number; username: string; display_name: string; role: string; faculty_id: number | null;
-  department?: string | null;
+  department?: string | null; teacher_id?: number | null; must_change_password?: boolean;
 }
+export interface AdminUser {
+  id: number; username: string; display_name: string; role: string;
+  faculty_id: number | null; teacher_id: number | null; teacher_name: string;
+  program_ids: number[]; is_active: boolean;
+}
+export interface AdminUserInput {
+  username?: string; password?: string; display_name?: string; role?: string;
+  teacher_id?: number | null; program_ids?: number[]; is_active?: boolean;
+}
+export interface Offering {
+  course_id: number; code: string; name: string; units: number; department: string;
+  program_id: number; program: string; semester_no: number; is_required: boolean;
+  selected: boolean;
+}
+export interface ManageableTeacher { id: number; name: string; department: string; is_self: boolean }
 export interface ProgressDepartment {
   department: string; teachers: number; with_availability: number; with_courses: number;
   complete: number; percent: number; experts: string[];
@@ -195,6 +211,10 @@ export const api = {
 
   login: (username: string, password: string) =>
     request<Me>("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
+  changePassword: (current_password: string, new_password: string) =>
+    request<Me>("/auth/change-password", {
+      method: "POST", body: JSON.stringify({ current_password, new_password })
+    }),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
   me: () => request<Me>("/auth/me"),
 
@@ -295,6 +315,22 @@ export const api = {
     request<{ assigned: number }>("/expert/teachers:assign", {
       method: "POST", body: JSON.stringify({ project_id: projectId })
     }),
+  adminUsers: () => request<AdminUser[]>("/admin/users"),
+  createAdminUser: (body: AdminUserInput) =>
+    request<AdminUser>("/admin/users", { method: "POST", body: JSON.stringify(body) }),
+  updateAdminUser: (id: number, body: AdminUserInput) =>
+    request<AdminUser>(`/admin/users/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  offerings: (projectId: number, programId?: number) =>
+    request<Offering[]>(
+      `/admin/terms/${projectId}/offerings${programId ? `?program_id=${programId}` : ""}`
+    ),
+  setOfferings: (projectId: number, courseIds: number[], programId?: number) =>
+    request<{ ok: boolean; count: number }>(`/admin/terms/${projectId}/offerings`, {
+      method: "PUT", body: JSON.stringify({ course_ids: courseIds, program_id: programId ?? null })
+    }),
+  manageableTeachers: () => request<ManageableTeacher[]>("/admin/manageable-teachers"),
+  termSchedule: (projectId: number) =>
+    request<{ run_id: string | null; schedule: ScheduleRow[] }>(`/admin/terms/${projectId}/schedule`),
   precheck: (projectId: number) => request<PrecheckItem[]>(`/projects/${projectId}/precheck`),
   latestRun: (projectId: number) =>
     request<{ run_id: string; metrics: Metrics; finished_at: string | null } | null>(

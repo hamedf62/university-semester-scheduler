@@ -15,7 +15,9 @@ from app.services.progress import term_progress
 router = APIRouter(prefix="/progress", tags=["Progress"])
 
 _MANAGERS = (Role.SCHEDULER, Role.EDUCATION_ADMIN)
-staff = require_role(Role.SCHEDULER, Role.EDUCATION_ADMIN, Role.DEPARTMENT_EXPERT)
+staff = require_role(
+    Role.SCHEDULER, Role.EDUCATION_ADMIN, Role.DEPARTMENT_HEAD, Role.DEPARTMENT_EXPERT
+)
 
 
 @router.get("/{project_id}")
@@ -26,7 +28,7 @@ async def project_progress(
     session: AsyncSession = Depends(get_session),
 ):
     """وضعیت ورود داده‌های ترم؛ کارشناس فقط گروه آموزشی خودش را می‌بیند."""
-    if user.role is Role.DEPARTMENT_EXPERT:
+    if user.role in (Role.DEPARTMENT_EXPERT, Role.DEPARTMENT_HEAD):
         department = user.department or department
         if not department:
             raise HTTPException(

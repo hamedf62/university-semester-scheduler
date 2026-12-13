@@ -9,7 +9,9 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
-from app.models.auth import Role, User
+from sqlmodel import select
+
+from app.models.auth import Role, User, UserProgram
 
 SECRET = os.getenv("APP_SECRET", "dev-only-change-me")
 COOKIE = "scheduler_session"
@@ -77,3 +79,99 @@ def scope_faculty(user: User, faculty_id: int | None) -> None:
         return
     if user.faculty_id is None or user.faculty_id != faculty_id:
         raise HTTPException(403, "outside your faculty")
+
+
+
+# ---------------------------------------------------------------------------
+# دامنهٔ رشته‌ها: مدیر گروه و کارشناس فقط به رشته‌های اختصاص‌یافته دسترسی دارند.
+# ---------------------------------------------------------------------------
+
+#: نقش‌هایی که روی داده‌های رشته‌ها کار می‌کنند (انتخاب دروس، حضور اساتید).
+DEPT_ROLES = (Role.DEPARTMENT_HEAD, Role.DEPARTMENT_EXPERT)
+#: نقش‌هایی که می‌توانند داده وارد کنند.
+DATA_ENTRY_ROLES = (Role.SCHEDULER, *DEPT_ROLES)
+
+
+async def user_program_ids(session: AsyncSession, user: User) -> set[int] | None:
+    """رشته‌های مجاز کاربر؛ `None` یعنی بدون محدودیت (مدیر سامانه)."""
+    from app.models import Program
+
+    if user.role is Role.SCHEDULER:
+        return None
+    if user.role not in DEPT_ROLES:
+        return set()
+    assigned = set(
+        (await session.execute(select(UserProgram.program_id).where(UserProgram.user_id == user.id)))
+        .scalars()
+        .all()
+    )
+    if assigned:
+        return assigned
+    # سازگاری با کاربران قدیمی: بدون تخصیص صریح، همهٔ رشته‌های دانشکده.
+    if user.faculty_id is None:
+        return set()
+    return set(
+        (await session.execute(select(Program.id).where(Program.faculty_id == user.faculty_id)))
+        .scalars()
+        .all()
+    )
+
+
+async def scope_program(session: AsyncSession, user: User, program_id: int) -> None:
+    allowed = await user_program_ids(session, user)
+    if allowed is not None and program_id not in allowed:
+        raise HTTPException(403, "این رشته در دامنهٔ دسترسی شما نیست")
+
+
+async def scoped_course_ids(session: AsyncSession, user: User) -> set[int] | None:
+    """درس‌های رشته‌های مجاز کاربر (طبق سرفصل)؛ `None` = همه."""
+    from app.models import CurriculumEntry
+
+    programs = await user_program_ids(session, user)
+    if programs is None:
+        return None
+    if not programs:
+        return set()
+    return set(
+        (
+            await session.execute(
+                select(CurriculumEntry.course_id).where(CurriculumEntry.program_id.in_(programs))
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def can_edit_teacher(session: AsyncSession, user: User, teacher_id: int) -> bool:
+    """استاد خودش، مدیر سامانه، یا مدیر گروه/کارشناسِ رشتهٔ مربوط."""
+    from app.models import Course, Teacher, TeacherCourse
+
+    if user.role is Role.SCHEDULER:
+        return True
+    if user.teacher_id is not None and user.teacher_id == teacher_id:
+        return True
+    if user.role not in DEPT_ROLES:
+        return False
+    courses = await scoped_course_ids(session, user)
+    teacher = await session.get(Teacher, teacher_id)
+    if teacher is None:
+        return False
+    if not teacher.department:
+        return True  # استاد هنوز به گروهی نسبت داده نشده؛ تکمیلش با کارشناس است.
+    departments = set(
+        (await session.execute(select(Course.department).where(Course.id.in_(courses or {0}))))
+        .scalars()
+        .all()
+    )
+    if teacher.department in departments:
+        return True
+    linked = (
+        await session.execute(
+            select(TeacherCourse.course_id)
+            .where(TeacherCourse.teacher_id == teacher_id)
+            .where(TeacherCourse.course_id.in_(courses or {0}))
+            .limit(1)
+        )
+    ).first()
+    return linked is not None

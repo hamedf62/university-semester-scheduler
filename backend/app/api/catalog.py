@@ -4,7 +4,7 @@ from app.models.auth import Role
 from app.schemas.catalog import ClassroomRead, ClassroomWrite
 from app.schemas.teaching import CourseRead, CourseWrite, GroupRead, GroupWrite
 
-_CONTENT = (Role.SCHEDULER, Role.EDUCATION_ADMIN, Role.DEPARTMENT_EXPERT)
+_CONTENT = (Role.SCHEDULER, Role.DEPARTMENT_HEAD, Role.DEPARTMENT_EXPERT)
 
 course_router = build_crud_router(
     model=Course,
@@ -22,7 +22,7 @@ room_router = build_crud_router(
     prefix="/classrooms",
     tag="Classrooms",
     search_fields=("name", "code"),
-    write_roles=(Role.SCHEDULER, Role.EDUCATION_ADMIN),
+    write_roles=(Role.SCHEDULER,),
 )
 # گروه‌های دانشجویی را کارشناسان گروه وارد می‌کنند.
 group_router = build_crud_router(

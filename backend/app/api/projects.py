@@ -10,15 +10,13 @@ from app.db import get_session
 from app.models import Project, ProjectTeacher, Section, SolverRun, Teacher, TeacherAvailability
 from app.models.auth import CohortCourse, Role
 from app.schemas.catalog import ProjectTeacherBulk, ProjectTeacherRead
-from app.services.auth import require_role
+from app.services.auth import DATA_ENTRY_ROLES, require_role
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
 
 planner = require_role(Role.SCHEDULER)
 #: اساتید هر ترم را کارشناسان/مدیر آموزش هم تعیین می‌کنند.
-_term_teachers = require_role(
-    Role.SCHEDULER, Role.EDUCATION_ADMIN, Role.DEPARTMENT_EXPERT
-)
+_term_teachers = require_role(*DATA_ENTRY_ROLES)
 
 
 class ProjectWrite(BaseModel):

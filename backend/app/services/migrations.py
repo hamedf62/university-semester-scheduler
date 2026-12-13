@@ -41,7 +41,25 @@ async def ensure_schema(engine: AsyncEngine) -> None:
             await _sqlite_term_scoped(conn)
         elif dialect == "postgresql":
             await _postgres(conn)
+        await _user_teacher_link(conn)
+        await _user_must_change_password(conn)
         await conn.commit()
+
+
+async def _user_teacher_link(conn) -> None:
+    columns = await conn.run_sync(_columns, "app_user")
+    if columns and "teacher_id" not in columns:
+        await conn.execute(
+            text("ALTER TABLE app_user ADD COLUMN teacher_id INTEGER REFERENCES teacher (id)")
+        )
+
+
+async def _user_must_change_password(conn) -> None:
+    columns = await conn.run_sync(_columns, "app_user")
+    if columns and "must_change_password" not in columns:
+        await conn.execute(
+            text("ALTER TABLE app_user ADD COLUMN must_change_password BOOLEAN NOT NULL DEFAULT FALSE")
+        )
 
 
 def _columns(sync_conn, table: str) -> set[str]:

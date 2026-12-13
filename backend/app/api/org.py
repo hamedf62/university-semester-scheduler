@@ -24,7 +24,7 @@ faculty_router = build_crud_router(
     prefix="/faculties",
     tag="Faculties",
     search_fields=("name", "code"),
-    write_roles=(Role.SCHEDULER, Role.EDUCATION_ADMIN),
+    write_roles=(Role.SCHEDULER,),
 )
 program_router = build_crud_router(
     model=Program,
@@ -33,11 +33,11 @@ program_router = build_crud_router(
     prefix="/programs",
     tag="Programs",
     search_fields=("name", "code"),
-    write_roles=(Role.SCHEDULER, Role.EDUCATION_ADMIN),
+    write_roles=(Role.SCHEDULER,),
 )
 
 term_router = APIRouter(prefix="/terms", tags=["Terms"])
-_term_writer = require_role(Role.SCHEDULER, Role.EDUCATION_ADMIN)
+_term_writer = require_role(Role.SCHEDULER)
 
 
 @term_router.get("")

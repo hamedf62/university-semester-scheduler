@@ -5,15 +5,15 @@ from sqlmodel import delete, select
 
 from app.db import get_session
 from app.models import Course, Program, StudentGroup, Teacher, TeacherCourse
-from app.models.auth import CohortCourse, Role, User
-from app.services.auth import require_role, scope_faculty
+from app.models.auth import CohortCourse, Role, TermCourse, User
+from app.services.auth import DATA_ENTRY_ROLES, require_role, scope_program
 from app.services.autoteacher import assign_teachers
 from app.services.sections_from_cohorts import generate_sections
 
 router = APIRouter(prefix="/expert", tags=["Expert"])
 
 #: ورود داده‌های آموزشی: کارشناس گروه، مدیر آموزش و مدیر برنامه‌ریزی.
-_DATA_ENTRY = (Role.DEPARTMENT_EXPERT, Role.EDUCATION_ADMIN, Role.SCHEDULER)
+_DATA_ENTRY = DATA_ENTRY_ROLES
 
 
 class CohortCourseRow(BaseModel):
@@ -39,7 +39,7 @@ async def set_cohort_courses(
     program = await session.get(Program, payload.program_id)
     if program is None:
         raise HTTPException(404, "program not found")
-    scope_faculty(user, program.faculty_id)
+    await scope_program(session, user, program.id)
 
     group_ids = {row.group_id for row in payload.rows}
     if group_ids:
@@ -56,6 +56,7 @@ async def set_cohort_courses(
                 raise HTTPException(422, f"گروه {group_id} به این رشته تعلق ندارد")
 
     await _validate_rows(session, payload.project_id, payload.rows)
+    await _validate_offered(session, payload.project_id, payload.rows)
 
     if group_ids:
         await session.execute(
@@ -133,6 +134,24 @@ async def _validate_rows(
         )
 
 
+async def _validate_offered(
+    session: AsyncSession, project_id: int, rows: list[CohortCourseRow]
+) -> None:
+    """اگر برای ترم دروس قابل ارائه انتخاب شده، فقط همان‌ها پذیرفته می‌شوند."""
+    offered = set(
+        (await session.execute(select(TermCourse.course_id).where(TermCourse.project_id == project_id)))
+        .scalars()
+        .all()
+    )
+    if not offered:
+        return
+    bad = sorted({row.course_id for row in rows} - offered)
+    if bad:
+        raise HTTPException(
+            422, f"درس‌های #{', #'.join(map(str, bad))} در فهرست دروس قابل ارائهٔ این ترم نیستند."
+        )
+
+
 @router.get("/cohort-courses")
 async def list_cohort_courses(
     project_id: int,
@@ -143,7 +162,7 @@ async def list_cohort_courses(
     program = await session.get(Program, program_id)
     if program is None:
         raise HTTPException(404, "program not found")
-    scope_faculty(user, program.faculty_id)
+    await scope_program(session, user, program.id)
 
     rows = (
         await session.execute(select(CohortCourse).where(CohortCourse.project_id == project_id))
@@ -195,7 +214,7 @@ async def generate_sections_endpoint(
         program = await session.get(Program, payload.program_id)
         if program is None:
             raise HTTPException(404, "program not found")
-        scope_faculty(user, program.faculty_id)
+        await scope_program(session, user, program.id)
     try:
         created = await generate_sections(
             session, payload.project_id, payload.program_id, payload.replace

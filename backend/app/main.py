@@ -2,11 +2,12 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 from app.api import (
+    admin,
     auth,
     catalog,
     cohorts,
@@ -22,6 +23,8 @@ from app.api import (
     timeslots,
 )
 from app.db import engine, init_db
+from app.models.auth import Role
+from app.services.auth import current_user, require_role
 from app.services.migrations import ensure_schema
 
 
@@ -44,26 +47,42 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# ورود به سامانه برای همهٔ مسیرها الزامی است (به‌جز ورود). نقش «استاد» فقط
+# به فهرست اساتید/ترم‌ها/برنامهٔ خودش دسترسی دارد، نه به داده‌های برنامه‌ریزی.
+_authenticated = [Depends(current_user)]
+_not_teacher = [
+    Depends(
+        require_role(
+            Role.SCHEDULER, Role.EDUCATION_ADMIN, Role.DEPARTMENT_HEAD, Role.DEPARTMENT_EXPERT
+        )
+    )
+]
+
+app.include_router(auth.router, prefix="/api")
 for router in (
-    auth.router,
     org.faculty_router,
     org.program_router,
     org.term_router,
+    teachers.router,
+    projects.router,
+    timeslots.router,
+    admin.router,
+):
+    app.include_router(router, prefix="/api", dependencies=_authenticated)
+
+for router in (
     catalog.course_router,
     catalog.room_router,
     catalog.group_router,
-    teachers.router,
     term.router,
     progress.router,
     sections.router,
     cohorts.router,
     expert.router,
-    projects.router,
     runs.router,
     exports.router,
-    timeslots.router,
 ):
-    app.include_router(router, prefix="/api")
+    app.include_router(router, prefix="/api", dependencies=_not_teacher)
 
 
 @app.get("/api/health")
