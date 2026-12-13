@@ -56,9 +56,9 @@ def verify(conn):
                 declared = 'DOUBLE PRECISION'  # PostgreSQL normalizes unqualified FLOAT.
             if declared != col['type'].compile(dialect=conn.dialect):
                 refuse(f"{table.name}.{col['name']}: type mismatch")
-            if conn.dialect.name == 'postgresql' and isinstance(expected_type, Enum):
-                if col['type'].enums != expected_type.enums:
-                    refuse(f"{table.name}.{col['name']}: enum mismatch")
+            if (conn.dialect.name == 'postgresql' and isinstance(expected_type, Enum)
+                    and col['type'].enums != expected_type.enums):
+                refuse(f"{table.name}.{col['name']}: enum mismatch")
 
 
 def upgrade(conn):

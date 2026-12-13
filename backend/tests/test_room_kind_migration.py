@@ -175,3 +175,20 @@ async def test_adoption_refuses_drift_without_writes(migration_db, drift):
             assert drift.startswith('CREATE TABLE alembic_version')
             assert await conn.scalar(text('SELECT count(*) FROM alembic_version')) == 0
         assert await conn.scalar(text('SELECT type FROM classroom WHERE id=12')) == 'LAB'
+
+async def test_failed_adoption_rolls_back_stamp_and_ddl(migration_db):
+    from app.services.legacy_metadata import metadata
+
+    async with migration_db.begin() as conn:
+        await conn.run_sync(metadata.create_all)
+        if migration_db.dialect.name == 'postgresql':
+            # A valid enum can't store bad labels. Break the *upgrade* after the
+            # stamp via a relation-name collision (not an application table).
+            await conn.execute(text('CREATE SEQUENCE room_kind'))
+        else:
+            await conn.execute(text("INSERT INTO classroom VALUES (12,'R','R','',NULL,32,'UNKNOWN',true)"))
+    status, msg = await adopt()
+    assert status != 0 and 'Running upgrade e71b3c5d90af' in msg, msg
+    async with migration_db.connect() as conn:
+        tables = await conn.run_sync(lambda c: inspect(c).get_table_names())
+        assert set(tables) == set(metadata.tables)

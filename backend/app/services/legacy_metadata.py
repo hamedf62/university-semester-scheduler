@@ -4,7 +4,17 @@ Never derive the adoption contract from the current application's models.
 Client-side defaults and relationships do not participate in DDL.
 """
 from sqlalchemy import (
-    Boolean, Column, Date, DateTime, Enum, Float, ForeignKey, Integer, MetaData, String, Table,
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    Integer,
+    MetaData,
+    String,
+    Table,
 )
 
 metadata = MetaData()
