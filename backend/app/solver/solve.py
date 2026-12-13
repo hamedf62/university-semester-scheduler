@@ -82,7 +82,7 @@ def _placements(instance: Instance, bundle, snapshot: dict) -> dict[str, int]:
 
 # اهدافی که کمینهٔ ریاضی‌شان صفر است؛ اگر جواب فعلی برایشان صفر باشد،
 # بهینگی اثبات‌شده است و حل CP-SAT فقط زمان می‌برد.
-ZERO_OPTIMAL_GOALS = {"unassigned", "teacher_gap", "student_days", "student_gap"}
+ZERO_OPTIMAL_GOALS = {"unassigned", "teacher_gap", "student_days", "student_day_gaps", "student_gap"}
 
 # معیار مقایسهٔ جواب‌های حریصانه (به ترتیب اولویت).
 GREEDY_SCORE_GOALS = ("teacher_gap", "noon", "slot_preference")

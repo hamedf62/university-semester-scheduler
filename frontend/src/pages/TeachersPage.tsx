@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api, type Course, type Faculty, type GolestanSync, type TeacherInput, type TeacherOverview
 } from "../lib/api";
+import { CourseTeacherDndBoard } from "../components/CourseTeacherDndBoard";
 import { fa } from "../lib/format";
 import { canEditContent, canSyncGolestan, useMe } from "../lib/roles";
 
@@ -35,6 +36,7 @@ export function TeachersPage() {
   const queryClient = useQueryClient();
 
   const [filter, setFilter] = useState<Filter>("all");
+  const [viewMode, setViewMode] = useState<"table" | "dnd">("table");
   const [needle, setNeedle] = useState("");
   const [editing, setEditing] = useState<TeacherOverview | null>(null);
   const [draft, setDraft] = useState<TeacherInput>(EMPTY);
@@ -49,6 +51,28 @@ export function TeachersPage() {
   const teachers = useQuery({ queryKey: ["teachers-overview"], queryFn: () => api.teacherOverview() });
   const courses = useQuery({ queryKey: ["courses"], queryFn: () => api.list<Course>("courses", { size: 500 }) });
   const faculties = useQuery({ queryKey: ["faculties"], queryFn: () => api.list<Faculty>("faculties", { size: 50 }) });
+  const kinds = useQuery({ queryKey: ["room-kinds"], queryFn: api.roomKinds });
+
+  const kindLabels = useMemo(
+    () => Object.fromEntries((kinds.data ?? []).map((k) => [k.code, k.label])),
+    [kinds.data]
+  );
+
+  const assignDnd = useMutation({
+    mutationFn: async ({ teacherId, courseId, add }: { teacherId: number; courseId: number; add: boolean }) => {
+      const target = (teachers.data ?? []).find((t) => t.id === teacherId);
+      if (!target || !projectId) return;
+      const next = add
+        ? Array.from(new Set([...target.course_ids, courseId]))
+        : target.course_ids.filter((id) => id !== courseId);
+      await api.setTeacherCourses(teacherId, projectId, next);
+    },
+    onSuccess: async () => {
+      await refresh();
+      await queryClient.invalidateQueries({ queryKey: ["teacher-courses"] });
+    },
+    onError: (err: Error) => setNotice(err.message)
+  });
 
   const courseName = useMemo(() => {
     const map = new Map<number, Course>();
@@ -200,6 +224,24 @@ export function TeachersPage() {
         </div>
         {(editable || canSyncGolestan(me)) && (
           <div className="flex flex-wrap gap-2">
+            {editable && (
+              <div className="join">
+                <button
+                  type="button"
+                  className={`btn btn-sm join-item ${viewMode === "table" ? "btn-active" : ""}`}
+                  onClick={() => setViewMode("table")}
+                >
+                  فهرست اساتید
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm join-item ${viewMode === "dnd" ? "btn-active" : ""}`}
+                  onClick={() => setViewMode("dnd")}
+                >
+                  تخصیص درس (Drag & Drop)
+                </button>
+              </div>
+            )}
             {canSyncGolestan(me) && (
               <button className="btn btn-outline btn-sm" onClick={openGolestan}>
                 دریافت از گلستان
@@ -220,7 +262,34 @@ export function TeachersPage() {
         <Stat label="بدون درس تعریف‌شده" value={fa(withoutCourses)} tone="warning" />
       </div>
 
-      <div className="card bg-base-100 shadow">
+      {viewMode === "dnd" && editable && (
+        <div className="space-y-3">
+          {projects.data && projects.data.length > 0 && (
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-medium">ترم / پروژه:</span>
+              <select
+                className="select select-bordered select-sm"
+                value={projectId}
+                onChange={(e) => setCourseProject(Number(e.target.value))}
+              >
+                {projects.data.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          <CourseTeacherDndBoard
+            courses={courses.data?.items ?? []}
+            teachers={teachers.data ?? []}
+            roomKindLabels={kindLabels}
+            busy={assignDnd.isPending}
+            onAssign={(teacherId, courseId) => assignDnd.mutateAsync({ teacherId, courseId, add: true })}
+            onUnassign={(teacherId, courseId) => assignDnd.mutateAsync({ teacherId, courseId, add: false })}
+          />
+        </div>
+      )}
+
+      {viewMode === "table" && (<div className="card bg-base-100 shadow">
         <div className="card-body gap-3 p-4">
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -353,7 +422,7 @@ export function TeachersPage() {
             </table>
           </div>
         </div>
-      </div>
+      </div>)}
 
       <dialog ref={formRef} className="modal">
         <div className="modal-box max-w-2xl">

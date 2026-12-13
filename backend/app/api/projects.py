@@ -25,6 +25,7 @@ _term_teachers = require_role(*DATA_ENTRY_ROLES)
 class ProjectWrite(BaseModel):
     name: str
     term_id: int
+    faculty_id: Optional[int] = None
     description: str = ""
     is_active: bool = True
 

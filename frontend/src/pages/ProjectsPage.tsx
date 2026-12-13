@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, type Project, type Term } from "../lib/api";
+import { api, type Faculty, type Project, type Term } from "../lib/api";
 import { fa } from "../lib/format";
 import { canPlan, useMe } from "../lib/roles";
 
@@ -10,16 +10,19 @@ export function ProjectsPage() {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [termId, setTermId] = useState<number | null>(null);
+  const [facultyId, setFacultyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const terms = useQuery({ queryKey: ["terms"], queryFn: api.terms });
+  const faculties = useQuery({ queryKey: ["faculties"], queryFn: () => api.list<Faculty>("faculties", { size: 50 }) });
 
   const create = useMutation({
     mutationFn: () =>
-      api.create<Project>("projects", { name, term_id: termId, description: "", is_active: true }),
+      api.create<Project>("projects", { name, term_id: termId, faculty_id: facultyId, description: "", is_active: true }),
     onSuccess: async () => {
       setName("");
+      setFacultyId(null);
       setError(null);
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
@@ -34,6 +37,7 @@ export function ProjectsPage() {
 
   const rows: Project[] = projects.data ?? [];
   const termById = new Map<number, Term>((terms.data ?? []).map((term) => [term.id, term]));
+  const facultyById = new Map<number, Faculty>((faculties.data?.items ?? []).map((f) => [f.id, f]));
 
   return (
     <section className="space-y-6">
@@ -67,6 +71,19 @@ export function ProjectsPage() {
               ))}
             </select>
           </label>
+          <label className="form-control w-48">
+            <span className="label-text mb-1">دانشکده</span>
+            <select
+              className="select select-bordered select-sm"
+              value={facultyId ?? ""}
+              onChange={(event) => setFacultyId(event.target.value ? Number(event.target.value) : null)}
+            >
+              <option value="">کل دانشگاه (همه دانشکده‌ها)</option>
+              {(faculties.data?.items ?? []).map((f) => (
+                <option key={f.id} value={f.id}>{f.name}</option>
+              ))}
+            </select>
+          </label>
           <button className="btn btn-primary btn-sm" onClick={submit} disabled={create.isPending}>
             ایجاد
           </button>
@@ -81,6 +98,7 @@ export function ProjectsPage() {
             key={project.id}
             project={project}
             termCode={termById.get(project.term_id)?.code ?? String(project.term_id)}
+            facultyName={project.faculty_id ? facultyById.get(project.faculty_id)?.name : undefined}
           />
         ))}
         {projects.isSuccess && rows.length === 0 && (
@@ -93,7 +111,7 @@ export function ProjectsPage() {
   );
 }
 
-function ProjectCard({ project, termCode }: { project: Project; termCode: string }) {
+function ProjectCard({ project, termCode, facultyName }: { project: Project; termCode: string; facultyName?: string }) {
   const latest = useQuery({
     queryKey: ["latestRun", project.id],
     queryFn: () => api.latestRun(project.id)
@@ -107,7 +125,10 @@ function ProjectCard({ project, termCode }: { project: Project; termCode: string
       <div className="card-body p-5 gap-3">
         <div className="flex items-start justify-between gap-2">
           <h2 className="font-bold leading-snug">{project.name}</h2>
-          <span className="badge badge-outline badge-sm whitespace-nowrap">{termCode}</span>
+          <div className="flex gap-1 shrink-0">
+            <span className="badge badge-outline badge-sm whitespace-nowrap">{termCode}</span>
+            {facultyName && <span className="badge badge-primary badge-outline badge-sm whitespace-nowrap">{facultyName}</span>}
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-1.5">

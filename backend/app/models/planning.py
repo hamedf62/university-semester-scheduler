@@ -16,6 +16,7 @@ class Project(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str
     term_id: int = Field(foreign_key="term.id", index=True)
+    faculty_id: Optional[int] = Field(default=None, foreign_key="faculty.id", index=True)
     description: str = Field(default="")
     is_active: bool = Field(default=True)
     policy_json: str = Field(default='{}', exclude=True)

@@ -33,19 +33,36 @@ from app.services.teacher_identity import is_temporary_code, normalise
 
 #: گزارش ۱۱۳۱ گلستان — «اطلاعات استاد».
 REPORT_TEACHERS = 1131
+#: گزارش ۱۲۴۸ گلستان — «دروس ارائه شده در ترم».
+REPORT_OFFERINGS = 1248
 
 DEFAULT_URL = "http://golestan.sau.ac.ir/GolestanService/gservice.asmx/golInfo"
 
 #: کد امنیتیِ گزارش ۱۱۳۱ در نمونهٔ دانشگاه علم و هنر (مستند ۱۱۲۲).
 #: با GOLESTAN_SEC_1131 یا GOLESTAN_SEC قابل بازنویسی است.
 DEFAULT_SEC = "7FF42B186C"
+DEFAULT_SEC_1248 = "F87E1A81B3"
 
 #: فیلدهای عمومی گزارش ۱۱۳۱ — از مستند، به همان ترتیب `id`.
 TEACHER_PUB_IDS = (1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 27, 28, 29, 30, 32)
+OFFERINGS_PUB_IDS = (
+    2, 4, 5, 6, 12, 16, 20, 21, 24, 25, 26, 28, 32, 36, 40,
+    44, 45, 46, 48, 52, 56, 64, 68, 98, 99, 100, 101, 103, 104, 105, 107, 110,
+)
 
 #: فیلتر خاص گزارش ۱۱۳۱ (نوع نامه و نوع پایه) — عیناً از مستند.
 TEACHER_PRI_XML = (
     '<Root><N UQID="17145" id="2" F="0" T="" /><N UQID="6" id="6" F="" T="" /></Root>'
+)
+OFFERINGS_PRI_XML = (
+    '<Root>'
+    '<N UQID="258" id="1" F="0" T="" />'
+    '<N UQID="48" id="4" F="" T="" />'
+    '<N UQID="50" id="8" F="" T="" />'
+    '<N UQID="52" id="12" F="" T="" />'
+    '<N UQID="62" id="16" F="" T="" />'
+    '<N UQID="104" id="18" F="1" T="" />'
+    '</Root>'
 )
 
 #: کلیدهای خروجی گلستان → فیلدهای ما. چند نام برای هر فیلد چون نسخه‌های
@@ -146,16 +163,24 @@ def build_pri_xml() -> str:
     return TEACHER_PRI_XML
 
 
-def _body(settings: GolestanSettings, pub_xml: str, pri_xml: str, mor_xml: str = "") -> bytes:
+def _body(
+    settings: GolestanSettings,
+    pub_xml: str,
+    pri_xml: str,
+    mor_xml: str = "",
+    *,
+    report_id: int = REPORT_TEACHERS,
+    sec_override: str | None = None,
+) -> bytes:
     return urllib.parse.urlencode(
         {
             "login": settings.login,
             "pass": settings.password,
-            "sec": settings.sec,
+            "sec": sec_override or settings.sec,
             "pub": pub_xml,
             "pri": pri_xml,
             "mor": mor_xml,
-            "iFID": str(REPORT_TEACHERS),
+            "iFID": str(report_id),
         }
     ).encode("utf-8")
 
@@ -216,10 +241,10 @@ def _post(settings: GolestanSettings, body: bytes) -> str:
             "روشن بودن سرویس پروکسی را بررسی کنید."
         ) from exc
     except httpx.HTTPError as exc:
-        hint = "GOLESTAN_PROXY را تنظیم کنید" if not proxy else "پروکسی در دسترس است ولی به مقصد نرسید"
+        detail = f" (پروکسی: {mask_proxy(proxy)})" if proxy else ""
         raise GolestanError(
-            f"اتصال به {settings.url} برقرار نشد ({type(exc).__name__}: {exc}). "
-            f"این میزبان معمولاً فقط از داخل ایران/شبکهٔ دانشگاه پاسخ می‌دهد؛ {hint}."
+            f"اتصال به {settings.url} برقرار نشد ({type(exc).__name__}: {exc}){detail}. "
+            "دسترسی شبکه به سرور گلستان یا تنظیمات اتصال را بررسی کنید."
         ) from exc
     except ImportError as exc:  # socksio نصب نیست
         raise GolestanError(
@@ -404,6 +429,126 @@ async def fetch_teachers_xml(
         raise GolestanError("نام کاربری و رمز وب‌سرویس گلستان تنظیم نشده است.")
     body = _body(settings, build_pub_xml(filters), build_pri_xml())
     return await asyncio.to_thread(_post, settings, body)
+
+
+@dataclass(frozen=True)
+class GolestanOffering:
+    """رکورد خام یک درس ارائه‌شده در ترم از گزارش ۱۲۴۸ گلستان."""
+
+    teacher_code: str = ""
+    teacher_name: str = ""
+    center_code: str = ""
+    center_name: str = ""
+    faculty_code: str = ""
+    faculty_name: str = ""
+    dept_code: str = ""
+    dept_name: str = ""
+    course_group: str = ""
+    course_name: str = ""
+    units_total: str = ""
+    units_practical: str = ""
+    capacity: str = ""
+    enrolled: str = ""
+    gender: str = ""
+    teacher: str = ""
+    schedule_and_room: str = ""
+    exam_date: str = ""
+    exam_time: str = ""
+    notes: str = ""
+    degree_code: str = ""
+    degree_name: str = ""
+
+
+def build_offerings_pub_xml(
+    *, term: str = "", faculty: str = "", department: str = ""
+) -> str:
+    """ساخت XML فیلتر عمومی گزارش ۱۲۴۸ مطابق مستند."""
+    parts = ["<Root>"]
+    for field_id in OFFERINGS_PUB_IDS:
+        start = ""
+        if field_id == 2 and term:
+            start = term
+        elif field_id == 5:
+            start = "0"
+        elif field_id == 6:
+            start = "1"
+        elif field_id == 12 and faculty:
+            start = faculty
+        elif field_id == 16 and department:
+            start = department
+        parts.append(
+            f'<N id="{field_id}" F1="{start}" T1="" F2="" T2="" A="" S="" Q="" B="" />'
+        )
+    parts.append("</Root>")
+    return "\n".join(parts)
+
+
+def parse_offerings(xml_text: str) -> list[GolestanOffering]:
+    """تبدیل خروجی XML گزارش ۱۲۴۸ (ستون‌های C1 تا C29) به رکوردهای ارائه."""
+    xml_text = xml_text.strip()
+    if not xml_text:
+        return []
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        raise GolestanError(f"پاسخ XML نامعتبر از گلستان (گزارش ۱۲۴۸): {exc}") from exc
+
+    rows: list[GolestanOffering] = []
+    for element in root.iter():
+        vals = _row_values(element)
+        if not vals or not (vals.get("c9") or vals.get("c10")):
+            continue
+        rows.append(
+            GolestanOffering(
+                teacher_code=vals.get("c1", ""),
+                teacher_name=vals.get("c2", ""),
+                center_code=vals.get("c3", ""),
+                center_name=vals.get("c4", ""),
+                faculty_code=vals.get("c5", ""),
+                faculty_name=vals.get("c6", ""),
+                dept_code=vals.get("c7", ""),
+                dept_name=vals.get("c8", ""),
+                course_group=vals.get("c9", ""),
+                course_name=vals.get("c10", ""),
+                units_total=vals.get("c11", ""),
+                units_practical=vals.get("c12", ""),
+                capacity=vals.get("c13", ""),
+                enrolled=vals.get("c14", ""),
+                gender=vals.get("c15", ""),
+                teacher=vals.get("c16", ""),
+                schedule_and_room=vals.get("c17", ""),
+                exam_date=vals.get("c18", ""),
+                exam_time=vals.get("c19", ""),
+                notes=vals.get("c20", ""),
+                degree_code=vals.get("c21", ""),
+                degree_name=vals.get("c22", ""),
+            )
+        )
+    return rows
+
+
+async def fetch_offerings(
+    settings: GolestanSettings | None = None,
+    *,
+    term: str = "",
+    faculty: str = "",
+    department: str = "",
+) -> list[GolestanOffering]:
+    """فهرست دروس ارائه‌شده و زمان/کلاس را از گزارش ۱۲۴۸ گلستان می‌خواند."""
+    settings = settings or GolestanSettings.from_env()
+    if not settings.configured:
+        raise GolestanError("نام کاربری و رمز وب‌سرویس گلستان تنظیم نشده است.")
+    sec_1248 = os.getenv("GOLESTAN_SEC_1248") or DEFAULT_SEC_1248
+    pub_xml = build_offerings_pub_xml(term=term, faculty=faculty, department=department)
+    body = _body(
+        settings,
+        pub_xml,
+        OFFERINGS_PRI_XML,
+        report_id=REPORT_OFFERINGS,
+        sec_override=sec_1248,
+    )
+    xml_text = await asyncio.to_thread(_post, settings, body)
+    return parse_offerings(xml_text)
 
 
 # ── برنامهٔ همگام‌سازی (خالص، بدون DB) ──────────────────────────────────────

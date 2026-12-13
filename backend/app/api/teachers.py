@@ -401,10 +401,11 @@ async def replace_teacher_courses(
     teacher_id: int,
     project_id: int,
     course_ids: List[int],
-    user: User = Depends(manager),
+    user: User = Depends(current_user),
     session: AsyncSession = Depends(get_session),
 ):
     """دروس قابل تدریس استاد را برای همان ترم جایگزین می‌کند."""
+    await _require_availability_access(session, user, teacher_id)
     teacher = await session.get(Teacher, teacher_id)
     if teacher is None:
         raise HTTPException(404, "استاد پیدا نشد.")

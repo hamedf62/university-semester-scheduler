@@ -11,6 +11,7 @@ class Metrics:
     teacher_gap_units: int = 0
     teacher_presence_days: int = 0
     student_presence_days: int = 0
+    student_day_gaps: int = 0
     student_gap_units: int = 0
     room_waste_seats: int = 0
     allocated_seat_weeks: int = 0
@@ -28,6 +29,7 @@ class Metrics:
             "teacher_gap_hours": round(self.teacher_gap_units / 2, 2),
             "teacher_presence_days": self.teacher_presence_days,
             "student_presence_days": self.student_presence_days,
+            "student_day_gaps": self.student_day_gaps,
             "student_gap_hours": round(self.student_gap_units / 2, 2),
             "room_waste_seats": self.room_waste_seats,
             "used_seat_weeks": self.used_seat_weeks,
@@ -37,6 +39,7 @@ class Metrics:
                               if self.allocated_seat_weeks else None),
             "weeks": self.weeks,
             "sessions_by_ordinal": self.sessions_by_ordinal,
+            "per_group": self.per_group,
         }
 
 
@@ -93,20 +96,37 @@ def compute_metrics(instance, placements, room_assignments=None):
                 group_presence.setdefault((gid, slot.day, week), set()).add(slot.ordinal)
 
     group_days = {}
+    group_gap_units: dict[int, int] = {}
     for (gid, day, _week), ordinals in group_presence.items():
         group_days.setdefault(gid, set()).add(day)
         if len(ordinals) < 2:
             continue
         low, high = min(ordinals), max(ordinals)
-        metrics.student_gap_units += instance.group_population.get(gid, 1) * sum(
+        gap_u = sum(
             s.weight
             for s in instance.slots
             if s.day == day and low <= s.ordinal <= high and s.ordinal not in ordinals
         )
+        group_gap_units[gid] = group_gap_units.get(gid, 0) + gap_u
+        metrics.student_gap_units += instance.group_population.get(gid, 1) * gap_u
 
+    ordered_days = sorted({s.day for s in instance.slots})
     for gid, days in group_days.items():
-        metrics.student_presence_days += instance.group_population.get(gid, 1) * len(days)
-        metrics.per_group[gid] = {"presence_days": len(days)}
+        pop = instance.group_population.get(gid, 1)
+        metrics.student_presence_days += pop * len(days)
+        gap_days = (
+            sum(1 for d in ordered_days if min(days) < d < max(days) and d not in days)
+            if len(days) >= 2
+            else 0
+        )
+        metrics.student_day_gaps += pop * gap_days
+        metrics.per_group[gid] = {
+            "presence_days": len(days),
+            "day_gaps": gap_days,
+            "gap_hours": round(group_gap_units.get(gid, 0) / 2, 2),
+            "active_days": sorted(days),
+            "population": pop,
+        }
 
     # دورریز صندلی فقط از کلاسِ واقعاً تخصیص‌یافته محاسبه می‌شود؛ اگر نگاشت
     # اتاق‌ها داده نشده باشد، صفر می‌ماند تا عدد گمراه‌کننده ساخته نشود.

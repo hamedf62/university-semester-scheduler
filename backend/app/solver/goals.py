@@ -19,6 +19,7 @@ DEFAULT_ORDER = [
     "teacher_gap",
     "noon",
     "student_days",
+    "student_day_gaps",
     "slot_preference",
     "student_gap",
     "teacher_days",
@@ -93,6 +94,26 @@ def _gap_terms(model, busy, day_slots, tag):
     return out
 
 
+def _group_day_vars(model, instance: Instance, group_id: int, meetings, x, tag: str) -> dict[int, cp_model.IntVar]:
+    """متغیر بولی حضور گروه دانشجویی در هر روز هفته."""
+    day_vars: dict[int, cp_model.IntVar] = {}
+    for day, day_slots in instance.slots_by_day.items():
+        per_slot = _vars_by_slot(meetings, day_slots, x)
+        per_week = []
+        for week in instance.weeks:
+            terms = [
+                var
+                for slot in day_slots
+                for weeks, var in per_slot.get(slot.id, ())
+                if week in weeks
+            ]
+            if terms:
+                per_week.append(_presence(model, f"{tag}p_{group_id}_{day}_{week}", terms))
+        if per_week:
+            day_vars[day] = _presence(model, f"{tag}d_{group_id}_{day}", per_week)
+    return day_vars
+
+
 def add_goal(instance: Instance, bundle: ModelBundle, name: str) -> cp_model.LinearExpr | int:
     """فقط یک سطح را می‌سازد و عبارت هدفش را برمی‌گرداند.
 
@@ -150,22 +171,35 @@ def add_goal(instance: Instance, bundle: ModelBundle, name: str) -> cp_model.Lin
         total = []
         for group_id, meetings in instance.meetings_by_group.items():
             population = instance.group_population.get(group_id, 1)
-            for day, day_slots in instance.slots_by_day.items():
-                per_slot = _vars_by_slot(meetings, day_slots, x)
-                per_week = []
-                for week in instance.weeks:
-                    terms = [
-                        var
-                        for slot in day_slots
-                        for weeks, var in per_slot.get(slot.id, ())
-                        if week in weeks
-                    ]
-                    if terms:
-                        per_week.append(
-                            _presence(model, f"gp_{group_id}_{day}_{week}", terms)
-                        )
-                if per_week:
-                    total.append(population * _presence(model, f"gd_{group_id}_{day}", per_week))
+            day_vars = _group_day_vars(model, instance, group_id, meetings, x, "g")
+            for v in day_vars.values():
+                total.append(population * v)
+        return sum(total) if total else 0
+
+    if name == "student_day_gaps":
+        total = []
+        for group_id, meetings in instance.meetings_by_group.items():
+            population = instance.group_population.get(group_id, 1)
+            day_vars = _group_day_vars(model, instance, group_id, meetings, x, "sdg")
+            ordered_days = sorted(day_vars)
+            if len(ordered_days) < 3:
+                continue
+            for k in range(1, len(ordered_days) - 1):
+                before = _or_var(
+                    model, f"sdb_{group_id}_{k}", [day_vars[ordered_days[j]] for j in range(k)]
+                )
+                after = _or_var(
+                    model,
+                    f"sda_{group_id}_{k}",
+                    [day_vars[ordered_days[j]] for j in range(k + 1, len(ordered_days))],
+                )
+                d_var = day_vars[ordered_days[k]]
+                idle_day = model.NewBoolVar(f"sdi_{group_id}_{k}")
+                model.Add(idle_day <= before)
+                model.Add(idle_day <= after)
+                model.Add(idle_day <= 1 - d_var)
+                model.Add(idle_day >= before + after - d_var - 1)
+                total.append(population * idle_day)
         return sum(total) if total else 0
 
     if name == "student_gap":
@@ -271,6 +305,22 @@ def goal_value(instance: Instance, name: str, placements: dict[str, int]) -> int
                 if slot_id is not None:
                     days.add(instance.slots_by_id[slot_id].day)
             total += population * len(days)
+        return total
+
+    if name == "student_day_gaps":
+        ordered_days = sorted(instance.slots_by_day)
+        total = 0
+        for group_id, meetings in instance.meetings_by_group.items():
+            population = instance.group_population.get(group_id, 1)
+            days = set()
+            for meeting in meetings:
+                slot_id = placements.get(meeting.key)
+                if slot_id is not None:
+                    days.add(instance.slots_by_id[slot_id].day)
+            if len(days) >= 2:
+                low, high = min(days), max(days)
+                gap_days = sum(1 for d in ordered_days if low < d < high and d not in days)
+                total += population * gap_days
         return total
 
     raise ValueError(f"هدف ناشناخته: {name}")

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import csv
 import json
 import sys
 from pathlib import Path
@@ -127,6 +128,17 @@ async def run(args: argparse.Namespace) -> int:
             encoding="utf-8",
         )
         print(f"فهرست {len(rows)} استاد در {args.json} ذخیره شد.")
+    if args.csv:
+        fields = [
+            "code", "first_name", "last_name", "national_code",
+            "faculty", "department", "rank", "employment", "email", "mobile",
+        ]
+        with Path(args.csv).open("w", encoding="utf-8-sig", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=fields)
+            writer.writeheader()
+            for row in rows:
+                writer.writerow(row.to_dict())
+        print(f"فهرست {len(rows)} استاد در {args.csv} ذخیره شد.")
 
     if args.check:
         print("نتیجه: اتصال و پاسخ وب‌سرویس سالم است.")
@@ -155,6 +167,7 @@ def main() -> None:
     parser.add_argument("--apply", action="store_true", help="نوشتن در پایگاه‌داده")
     parser.add_argument("--check", action="store_true", help="فقط بررسی تنظیمات/اتصال")
     parser.add_argument("--json", help="ذخیرهٔ فهرست دریافتی در این فایل JSON")
+    parser.add_argument("--csv", help="ذخیرهٔ فهرست دریافتی در این فایل CSV")
     parser.add_argument("--from-json", help="استفاده از فهرست ذخیره‌شده به‌جای فراخوانی وب‌سرویس")
     parser.add_argument("--raw", help="ذخیرهٔ پاسخ خام XML")
     parser.add_argument("--faculty", help="فیلتر دانشکده (کد دانشکده در گلستان)")

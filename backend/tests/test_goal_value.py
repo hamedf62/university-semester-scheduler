@@ -90,3 +90,25 @@ def test_gap_priority_prefers_contiguous_even_if_middle_unavailable():
     assert compute_metrics(inst, separated).as_dict()['teacher_gap_hours'] == 8
     result = solve_lexicographic(inst, SolveConfig(enabled_goals=['unassigned','teacher_gap']))
     assert result.placements == {'a': 1, 'b': 2}
+
+
+def test_student_day_gaps_prefers_consecutive_days():
+    from app.solver.metrics import compute_metrics
+    three_day_slots = (
+        Slot(id=1, day=0, ordinal=0),
+        Slot(id=2, day=1, ordinal=0),
+        Slot(id=3, day=2, ordinal=0),
+    )
+    inst = Instance(
+        meetings=(_m("a", 1, 1, 1, (1,)), _m("b", 2, 2, 1, (2, 3))),
+        slots=three_day_slots,
+        rooms=ROOMS,
+        group_population={1: 25},
+    )
+    assert goal_value(inst, "student_day_gaps", {"a": 1, "b": 3}) == 25
+    assert goal_value(inst, "student_day_gaps", {"a": 1, "b": 2}) == 0
+    result = solve_lexicographic(
+        inst, SolveConfig(enabled_goals=["unassigned", "student_days", "student_day_gaps"])
+    )
+    assert result.placements == {"a": 1, "b": 2}
+    assert compute_metrics(inst, result.placements).as_dict()["student_day_gaps"] == 0

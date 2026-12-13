@@ -5,14 +5,15 @@ import { TimetableGrid } from "../components/TimetableGrid";
 import { api, type Report, type ScheduleRow } from "../lib/api";
 import { DAYS, GOAL_LABELS, colorFor, fa, weekLabel } from "../lib/format";
 
-type View = "grid" | "flat" | "teacher" | "group" | "room";
+type View = "grid" | "flat" | "teacher" | "group" | "room" | "cohorts";
 
 const VIEWS: { key: View; label: string }[] = [
   { key: "grid", label: "شبکهٔ هفتگی" },
   { key: "flat", label: "فهرست کامل" },
   { key: "teacher", label: "برنامهٔ استاد" },
   { key: "group", label: "برنامهٔ گروه" },
-  { key: "room", label: "برنامهٔ کلاس" }
+  { key: "room", label: "برنامهٔ کلاس" },
+  { key: "cohorts", label: "بهینه‌سازی رشته و ورودی" }
 ];
 
 export function ReportPage() {
@@ -57,8 +58,11 @@ export function ReportPage() {
           <MiniStat label="جلسات تخصیص‌نیافته" value={fa(goals.data.metrics.unassigned_sessions)} />
           <MiniStat label="اشغال کلاس‌های تخصیص‌یافته" value={goals.data.metrics.room_fill_pct == null ? 'ثبت نشده' : `${fa(goals.data.metrics.room_fill_pct)}٪`} />
           <MiniStat label="وقفهٔ استاد" value={`${fa(goals.data.metrics.teacher_gap_hours)} ساعت`} />
+          <MiniStat label="وقفهٔ دانشجو" value={`${fa(goals.data.metrics.student_gap_hours)} ساعت`} />
           <MiniStat label="کلاس ۱۲–۱۴" value={fa(goals.data.metrics.sessions_by_ordinal?.["2"] ?? 0)} />
           <MiniStat label="روزهای حضور استاد" value={fa(goals.data.metrics.teacher_presence_days)} />
+          <MiniStat label="روزهای حضور دانشجو" value={fa(goals.data.metrics.student_presence_days)} />
+          <MiniStat label="شکاف روزهای دانشجو" value={fa(goals.data.metrics.student_day_gaps ?? 0)} />
         </div>
       )}
 
@@ -131,6 +135,66 @@ export function ReportPage() {
 
       {(view === "teacher" || view === "group" || view === "room") && (
         <GroupedView view={view} report={report.data} filter={filter} />
+      )}
+
+      {view === "cohorts" && (
+        <div className="card bg-base-100 shadow">
+          <div className="card-body p-4 space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <h2 className="font-bold">کیفیت برنامه به تفکیک رشته و ورودی (گروه دانشجویی)</h2>
+              <span className="text-xs text-base-content/60">
+                هر رشته و ورودی به‌طور مستقل برای کمترین روز حضور، پیاپی بودن روزها و حداقل بیکاری بهینه می‌شود
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="table table-zebra table-sm">
+                <thead>
+                  <tr>
+                    <th>رشته</th>
+                    <th>گروه / ورودی</th>
+                    <th>جمعیت</th>
+                    <th>تعداد روز حضور</th>
+                    <th>پیاپی بودن روزها</th>
+                    <th>روزهای حضور</th>
+                    <th>وقفهٔ بیکاری</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(goals.data?.group_breakdown ?? [])
+                    .filter((g) => !filter.trim() || `${g.program_name} ${g.group_name}`.includes(filter.trim()))
+                    .map((g) => (
+                      <tr key={g.group_id}>
+                        <td className="font-medium">{g.program_name || "—"}</td>
+                        <td>{g.group_name}</td>
+                        <td>{fa(g.population)} نفر</td>
+                        <td>
+                          <span className="badge badge-sm badge-outline">{fa(g.presence_days)} روز</span>
+                        </td>
+                        <td>
+                          {g.day_gaps === 0 ? (
+                            <span className="badge badge-sm badge-success">پیاپی (بدون شکاف)</span>
+                          ) : (
+                            <span className="badge badge-sm badge-warning">{fa(g.day_gaps)} روز فاصله</span>
+                          )}
+                        </td>
+                        <td className="text-xs">
+                          {g.active_days.map((d) => DAYS[d] ?? d).join("، ") || "—"}
+                        </td>
+                        <td>{fa(g.gap_hours)} ساعت</td>
+                      </tr>
+                    ))}
+                  {(goals.data?.group_breakdown ?? []).length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="text-center py-6 text-base-content/60">
+                        جزئیات تفکیک‌شده برای این اجرا ثبت نشده است (اجرای جدیدی انجام دهید).
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       )}
 
       {(report.data?.unassigned ?? []).length > 0 && (

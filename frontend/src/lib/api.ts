@@ -83,13 +83,19 @@ export interface TimeSlot {
   id: number; day_of_week: number; ordinal: number;
   start_time: string; end_time: string; weight: number;
 }
-export interface Project { id: number; name: string; term_id: number; description: string; is_active: boolean }
+export interface Project { id: number; name: string; term_id: number; faculty_id?: number | null; description: string; is_active: boolean }
+export interface GroupBreakdown {
+  group_id: number; group_name: string; program_name: string;
+  entry_year: number | null; entry_semester: number | null;
+  population: number; presence_days: number; day_gaps: number;
+  gap_hours: number; active_days: number[];
+}
 export interface Goal { name: string; value: number | null; status: string }
 export interface Metrics {
   room_fill_pct?: number|null;
   total_sessions: number; scheduled_sessions: number; unassigned_sessions: number;
   teacher_gap_hours: number; student_gap_hours: number;
-  teacher_presence_days: number; student_presence_days: number;
+  teacher_presence_days: number; student_presence_days: number; student_day_gaps?: number;
   room_waste_seats: number; sessions_by_ordinal: Record<string, number>;
 }
 export interface ScheduleRow {
@@ -363,7 +369,7 @@ export const api = {
       method: "POST", body: JSON.stringify({ project_id: projectId, ...body })
     }),
   runStatus: (runId: string) => request<RunStatus>(`/runs/${runId}/status`),
-  runGoals: (runId: string) => request<{ goals: Goal[]; metrics: Metrics }>(`/runs/${runId}/goals`),
+  runGoals: (runId: string) => request<{ goals: Goal[]; metrics: Metrics; group_breakdown?: GroupBreakdown[] }>(`/runs/${runId}/goals`),
   report: (runId: string) => request<Report>(`/runs/${runId}/assignments`),
   exportUrl: (runId: string) => `${API_BASE}/exports/${runId}.xlsx`
 };

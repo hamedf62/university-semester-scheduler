@@ -98,14 +98,20 @@ export function AvailabilityGrid({ slots, windows, onChange, days = [0, 1, 2, 3,
     paint(day, ordinal);
   };
 
-  const applyPreset = (preset: "all" | "morning" | "evening" | "clear") => {
+  const applyPreset = (preset: "all" | "morning" | "evening" | "sat-tue" | "clear") => {
     const next = new Set<string>();
     if (preset !== "clear") {
       for (const day of days) {
+        if (preset === "sat-tue" && day > 3) continue;
         for (const ordinal of ordinals) {
           const morning = ordinal <= 1;
           const evening = ordinal >= 4;
-          if (preset === "all" || (preset === "morning" && morning) || (preset === "evening" && evening)) {
+          if (
+            preset === "all" ||
+            preset === "sat-tue" ||
+            (preset === "morning" && morning) ||
+            (preset === "evening" && evening)
+          ) {
             next.add(`${day}-${ordinal}`);
           }
         }
@@ -114,13 +120,36 @@ export function AvailabilityGrid({ slots, windows, onChange, days = [0, 1, 2, 3,
     commit(next);
   };
 
+  const toggleDay = (day: number) => {
+    const allSelected = ordinals.every((o) => filled.has(`${day}-${o}`));
+    const next = new Set(filled);
+    for (const o of ordinals) {
+      if (allSelected) next.delete(`${day}-${o}`);
+      else next.add(`${day}-${o}`);
+    }
+    commit(next);
+  };
+
+  const selectedCount = filled.size;
+
   return (
-    <div className="space-y-3 select-none" onMouseLeave={() => { dragging.current = false; }}>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn btn-xs" onClick={() => applyPreset("all")}>همه روزها ۸–۲۰</button>
-        <button type="button" className="btn btn-xs" onClick={() => applyPreset("morning")}>فقط صبح‌ها</button>
-        <button type="button" className="btn btn-xs" onClick={() => applyPreset("evening")}>فقط عصرها</button>
-        <button type="button" className="btn btn-xs btn-ghost" onClick={() => applyPreset("clear")}>پاک کردن</button>
+    <div
+      className="space-y-3 select-none"
+      onMouseLeave={() => { dragging.current = false; }}
+      onMouseUp={() => { dragging.current = false; }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" className="btn btn-xs btn-outline" onClick={() => applyPreset("all")}>همه روزها ۸–۲۰</button>
+          <button type="button" className="btn btn-xs btn-outline" onClick={() => applyPreset("sat-tue")}>روزهای شنبه تا سه‌شنبه</button>
+          <button type="button" className="btn btn-xs btn-outline" onClick={() => applyPreset("morning")}>فقط صبح‌ها</button>
+          <button type="button" className="btn btn-xs btn-outline" onClick={() => applyPreset("evening")}>فقط عصرها</button>
+          <button type="button" className="btn btn-xs btn-ghost text-error" onClick={() => applyPreset("clear")}>پاک کردن</button>
+        </div>
+        <div className="badge badge-success badge-outline gap-1 text-xs">
+          <span>{selectedCount} بازه انتخاب‌شده</span>
+          <span>({selectedCount * 2} ساعت)</span>
+        </div>
       </div>
 
       <div className="overflow-x-auto">
@@ -128,7 +157,19 @@ export function AvailabilityGrid({ slots, windows, onChange, days = [0, 1, 2, 3,
           <thead>
             <tr>
               <th className="w-28">بازه</th>
-              {days.map((day) => <th key={day} className="text-center text-xs">{DAY_LABELS[day]}</th>)}
+              {days.map((day) => (
+                <th key={day} className="text-center text-xs p-1">
+                  <button
+                    type="button"
+                    aria-label={`انتخاب کل روز ${DAY_LABELS[day]}`}
+                    className="btn btn-xs btn-ghost w-full font-bold"
+                    title={`انتخاب یا حذف کل روز ${DAY_LABELS[day]}`}
+                    onClick={() => toggleDay(day)}
+                  >
+                    {DAY_LABELS[day]}
+                  </button>
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -145,7 +186,10 @@ export function AvailabilityGrid({ slots, windows, onChange, days = [0, 1, 2, 3,
                         type="button"
                         aria-label={`${DAY_LABELS[day]} ${labels.get(`${day}-${ordinal}`) ?? ordinal}`}
                         aria-pressed={active}
-                        onMouseDown={() => startPaint(day, ordinal)}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          startPaint(day, ordinal);
+                        }}
                         onMouseEnter={() => { if (dragging.current) paint(day, ordinal); }}
                         onMouseUp={() => { dragging.current = false; }}
                         onKeyDown={(event) => {
@@ -155,8 +199,8 @@ export function AvailabilityGrid({ slots, windows, onChange, days = [0, 1, 2, 3,
                             paint(day, ordinal);
                           }
                         }}
-                        className={`h-9 w-full rounded transition-colors ${
-                          active ? "bg-success hover:bg-success/80" : "bg-base-200 hover:bg-base-300"
+                        className={`h-9 w-full rounded-lg transition-colors cursor-pointer touch-none ${
+                          active ? "bg-success text-success-content hover:bg-success/80 shadow-xs" : "bg-base-200 hover:bg-base-300"
                         }`}
                       />
                     </td>
@@ -168,7 +212,7 @@ export function AvailabilityGrid({ slots, windows, onChange, days = [0, 1, 2, 3,
         </table>
       </div>
       <p className="text-xs text-base-content/60">
-        با کشیدن ماوس رنگ کنید؛ برای پاک کردن روی خانهٔ سبز بکشید. با Tab و Space هم می‌شود.
+        با کشیدن ماوس یا لمس رنگ کنید؛ روی نام هر روز کلیک کنید تا کل آن روز انتخاب یا پاک شود.
       </p>
     </div>
   );

@@ -9,14 +9,18 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from app.models import Classroom, ProjectCohort, ProjectRoomState, StudentGroup
+from app.models import Classroom, Project, ProjectCohort, ProjectRoomState, StudentGroup
 
 
 async def active_classrooms(session: AsyncSession, project_id: int) -> list[Classroom]:
-    """کلاس‌های سراسریِ فعال که در این ترم غیرفعال نشده‌اند."""
-    rooms = list(
-        (await session.execute(select(Classroom).where(Classroom.is_active))).scalars().all()
-    )
+    """کلاس‌های سراسریِ فعال که در این ترم غیرفعال نشده‌اند (و متناسب با دانشکدهٔ پروژه)."""
+    project = await session.get(Project, project_id)
+    stmt = select(Classroom).where(Classroom.is_active)
+    if project is not None and project.faculty_id is not None:
+        stmt = stmt.where(
+            (Classroom.faculty_id == project.faculty_id) | (Classroom.faculty_id.is_(None))
+        )
+    rooms = list((await session.execute(stmt)).scalars().all())
     disabled = set(
         (
             await session.execute(

@@ -122,6 +122,8 @@ async def run_status(run_id: str, session: AsyncSession = Depends(get_session)):
 
 @router.get("/{run_id}/goals")
 async def run_goals(run_id: str, session: AsyncSession = Depends(get_session)):
+    from app.models import Program, StudentGroup
+
     row = (
         (await session.execute(select(SolverRun).where(SolverRun.run_id == run_id)))
         .scalars()
@@ -131,7 +133,37 @@ async def run_goals(run_id: str, session: AsyncSession = Depends(get_session)):
         raise HTTPException(404, "run not found")
     goals = json.loads(row.goal_json or "[]")
     metrics = json.loads(row.metrics_json or "{}")
-    return {"goals": normalise_goal_values(goals, int(metrics.get("weeks") or 1)), "metrics": metrics}
+    per_group = metrics.get("per_group") or {}
+    group_breakdown = []
+    if per_group:
+        groups = {
+            g.id: g for g in (await session.execute(select(StudentGroup))).scalars().all()
+        }
+        programs = {
+            p.id: p for p in (await session.execute(select(Program))).scalars().all()
+        }
+        for gid_str, stats in per_group.items():
+            gid = int(gid_str)
+            g = groups.get(gid)
+            prog = programs.get(g.program_id) if g else None
+            group_breakdown.append({
+                "group_id": gid,
+                "group_name": g.name if g else f"گروه {gid}",
+                "program_name": prog.name if prog else "",
+                "entry_year": g.entry_year if g else None,
+                "entry_semester": g.entry_semester if g else None,
+                "population": stats.get("population", g.population if g else 0),
+                "presence_days": stats.get("presence_days", 0),
+                "day_gaps": stats.get("day_gaps", 0),
+                "gap_hours": stats.get("gap_hours", 0),
+                "active_days": stats.get("active_days", []),
+            })
+        group_breakdown.sort(key=lambda x: (x["program_name"], x["entry_year"] or 0, x["entry_semester"] or 0))
+    return {
+        "goals": normalise_goal_values(goals, int(metrics.get("weeks") or 1)),
+        "metrics": metrics,
+        "group_breakdown": group_breakdown,
+    }
 
 
 @router.get("/{run_id}/assignments")
