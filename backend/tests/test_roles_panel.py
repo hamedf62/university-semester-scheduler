@@ -97,6 +97,36 @@ async def test_offerings_are_per_term_and_do_not_clobber_other_programs(client, 
     assert [r["selected"] for r in rows] == [True]
 
 
+async def test_offering_kind_scoped_and_persistent(client, session):
+    p1, p2, c1, c2, project, *_ = await _world(session)
+    other = Project(name='B', term_id=project.term_id)
+    session.add_all([other, CurriculumEntry(program_id=p2.id, course_id=c1.id, semester_no=1)])
+    await session.commit()
+    await _user(session, 'one', Role.DEPARTMENT_EXPERT, [p1])
+    await _user(session, 'two', Role.DEPARTMENT_HEAD, [p2])
+    _login(client, 'one')
+    a = f'/api/admin/terms/{project.id}/offerings'
+    b = f'/api/admin/terms/{other.id}/offerings'
+    route = f'{a}/{c1.id}/room-kind'
+    gym = {'required_room_type': 'gym'}
+    assert client.put(route, json=gym).status_code == 404
+    for path in (a, b):
+        assert client.put(path, json={'course_ids': [c1.id]}).status_code == 200
+    assert client.put(route, json=gym).status_code == 204
+    assert client.put(a, json={'course_ids': [c1.id]}).status_code == 200
+    assert client.get(a).json()[0]['required_room_type'] == 'gym'
+    assert client.get(a).json()[0]['base_room_type'] == 'normal'
+    assert client.get(b).json()[0]['required_room_type'] is None
+    assert client.put(route, json={'required_room_type': 'unknown'}).status_code == 422
+    assert client.put(route, json={}).status_code == 422
+    assert client.put(f'{a}/{c2.id}/room-kind', json=gym).status_code == 403
+    _login(client, 'two')
+    rows = client.get(a).json()
+    assert next(r for r in rows if r['course_id'] == c1.id)['required_room_type'] == 'gym'
+    assert client.put(route, json={'required_room_type': None}).status_code == 204
+    assert next(r for r in client.get(a).json() if r['course_id'] == c1.id)['required_room_type'] is None
+
+
 async def test_education_admin_and_teacher_cannot_choose_offerings(client, session):
     *_, project, _t1, _t2 = await _world(session)
     await _user(session, "edu", Role.EDUCATION_ADMIN)

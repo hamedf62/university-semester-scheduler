@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -10,6 +11,8 @@ from app.db import get_session
 from app.models import Project, ProjectTeacher, Section, SolverRun, Teacher, TeacherAvailability
 from app.models.auth import CohortCourse, Role
 from app.schemas.catalog import ProjectTeacherBulk, ProjectTeacherRead
+from app.schemas.policy import HARD_CONSTRAINTS, PlanningPolicy
+from app.solver.goals import DEFAULT_ORDER
 from app.services.auth import DATA_ENTRY_ROLES, require_role
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
@@ -48,6 +51,23 @@ async def read_project(project_id: int, session: AsyncSession = Depends(get_sess
     if project is None:
         raise HTTPException(404, "project not found")
     return project
+
+
+@router.get("/{project_id}/policy", dependencies=[Depends(planner)])
+async def get_policy(project: Project = Depends(read_project)):
+    return {
+        'policy': PlanningPolicy.model_validate_json(project.policy_json),
+        'hard_constraints': HARD_CONSTRAINTS,
+        'available_goals': DEFAULT_ORDER,
+    }
+
+
+@router.put("/{project_id}/policy", dependencies=[Depends(planner)])
+async def put_policy(payload: PlanningPolicy, project: Project = Depends(read_project),
+                     session: AsyncSession = Depends(get_session)):
+    project.policy_json = payload.model_dump_json()
+    await session.commit()
+    return payload
 
 
 @router.delete("/{project_id}", status_code=204, dependencies=[Depends(planner)])
@@ -192,20 +212,11 @@ async def remove_project_teacher(
 @router.get("/{project_id}/readiness")
 async def project_readiness(project_id: int, session: AsyncSession = Depends(get_session)):
     """شمارنده‌های آمادگی ترم برای نشان‌دادن گام‌های ناقص در رابط کاربری."""
-    teachers = (
-        await session.execute(
-            select(func.count())
-            .select_from(ProjectTeacher)
-            .where(ProjectTeacher.project_id == project_id)
-        )
-    ).scalar_one()
-    with_hours = (
-        await session.execute(
-            select(func.count(func.distinct(TeacherAvailability.teacher_id))).where(
-                TeacherAvailability.project_id == project_id
-            )
-        )
-    ).scalar_one()
+    from app.services.progress import term_progress
+    await read_project(project_id, session)
+    totals = (await term_progress(session, project_id))["totals"]
+    teachers = totals["teachers"]
+    with_hours = totals["with_availability"]
     sections_total = (
         await session.execute(
             select(func.count()).select_from(Section).where(Section.project_id == project_id)
@@ -247,7 +258,10 @@ async def project_precheck(project_id: int, session: AsyncSession = Depends(get_
     from app.services.instance_builder import build_instance
     from app.solver.validate import validate
 
-    instance = await build_instance(session, project_id)
+    project = await read_project(project_id, session)
+    policy = PlanningPolicy.model_validate_json(project.policy_json)
+    instance = replace(await build_instance(session, project_id),
+                       max_sessions_per_day_per_section=policy.max_sessions_per_day_per_section)
     problems = validate(instance)
     problems.sort(key=lambda p: (p.severity != "blocking", -p.count))
     return [

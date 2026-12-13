@@ -3,8 +3,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, type Project, type Term } from "../lib/api";
 import { fa } from "../lib/format";
+import { canPlan, useMe } from "../lib/roles";
 
 export function ProjectsPage() {
+  const planner = canPlan(useMe());
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [termId, setTermId] = useState<number | null>(null);
@@ -37,12 +39,12 @@ export function ProjectsPage() {
     <section className="space-y-6">
       <div className="flex items-end justify-between flex-wrap gap-4">
         <div>
-          <h1 className="text-2xl font-bold">پروژه‌های برنامه‌ریزی</h1>
+          <h1 className="text-2xl font-bold">{planner ? "پروژه‌های برنامه‌ریزی" : "ترم‌ها"}</h1>
           <p className="text-sm text-base-content/60">
-            هر پروژه یک نیمسال و یک مجموعهٔ دادهٔ آموزشی است؛ وارد شوید تا برنامه بسازید و ببینید.
+            {planner ? "برای ساخت برنامه، پروژهٔ یک نیمسال را ایجاد یا انتخاب کنید." : "برای بررسی پیش‌نیازها و مشاهدهٔ برنامه، یک ترم را انتخاب کنید."}
           </p>
         </div>
-        <div className="flex gap-2 items-end">
+        {planner && <div className="flex flex-wrap gap-2 items-end">
           <label className="form-control w-56">
             <span className="label-text mb-1">نام پروژه</span>
             <input
@@ -68,7 +70,7 @@ export function ProjectsPage() {
           <button className="btn btn-primary btn-sm" onClick={submit} disabled={create.isPending}>
             ایجاد
           </button>
-        </div>
+        </div>}
       </div>
 
       {error && <p className="text-error text-sm">{error}</p>}
@@ -83,7 +85,7 @@ export function ProjectsPage() {
         ))}
         {projects.isSuccess && rows.length === 0 && (
           <div className="col-span-full card bg-base-100 shadow p-10 text-center text-base-content/60">
-            هنوز پروژه‌ای ساخته نشده است. ابتدا یک نیمسال ثبت کنید، سپس پروژه بسازید.
+            {planner ? "هنوز پروژه‌ای ساخته نشده است. ابتدا یک نیمسال ثبت کنید، سپس پروژه بسازید." : "هنوز ترمی برای مشاهده در دسترس نیست."}
           </div>
         )}
       </div>

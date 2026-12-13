@@ -86,6 +86,7 @@ export interface TimeSlot {
 export interface Project { id: number; name: string; term_id: number; description: string; is_active: boolean }
 export interface Goal { name: string; value: number | null; status: string }
 export interface Metrics {
+  room_fill_pct?: number|null;
   total_sessions: number; scheduled_sessions: number; unassigned_sessions: number;
   teacher_gap_hours: number; student_gap_hours: number;
   teacher_presence_days: number; student_presence_days: number;
@@ -103,6 +104,7 @@ export interface ReportSummary {
   departments: number; per_day: Record<string, number>; per_ordinal: Record<string, number>;
 }
 export interface Report {
+  policy?: PlanningPolicy|null; status?:string|null;
   run_id: string; schedule: ScheduleRow[];
   unassigned: { section_id: number; meeting_index: number; reason: string; course_name: string }[];
   by_teacher: Record<string, ScheduleRow[]>;
@@ -140,6 +142,7 @@ export interface Offering {
   course_id: number; code: string; name: string; units: number; department: string;
   program_id: number; program: string; semester_no: number; is_required: boolean;
   selected: boolean;
+  base_room_type?: string; required_room_type?: string|null;
 }
 export interface ManageableTeacher { id: number; name: string; department: string; is_self: boolean }
 export interface ProgressDepartment {
@@ -195,7 +198,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+export interface PlanningPolicy { enabled_goals:string[]; max_sessions_per_day_per_section:number; minimize_room_waste:boolean }
+export interface RoomKind { code: string; label: string; is_active: boolean }
+
 export const api = {
+  policy: (id:number) => request<{policy:PlanningPolicy; hard_constraints:{code:string;label:string;source:string}[];available_goals:string[]}>(`/projects/${id}/policy`),
+  setPolicy: (id:number,policy:PlanningPolicy) => request<unknown>(`/projects/${id}/policy`,{method:'PUT',body:JSON.stringify(policy)}),
+  offeringKind: (pid:number,cid:number,kind:string|null) => request<void>(`/admin/terms/${pid}/offerings/${cid}/room-kind`,{method:'PUT',body:JSON.stringify({required_room_type:kind})}),
+  roomKinds: () => request<RoomKind[]>("/room-kinds"),
+  patchRoomKind: (code: string, body: Partial<Omit<RoomKind, "code">>) => request<RoomKind>(`/room-kinds/${encodeURIComponent(code)}`, {method: "PATCH", body: JSON.stringify(body)}),
   list: <T>(resource: string, params: Record<string, string | number> = {}) => {
     const query = new URLSearchParams(
       Object.entries(params).map(([k, v]) => [k, String(v)])
@@ -348,7 +359,7 @@ export const api = {
     );
   },
   startRun: (projectId: number, body: Record<string, unknown> = {}) =>
-    request<{ run_id: string }>("/runs", {
+    request<{ run_id: string; enabled_goals?: string[] }>("/runs", {
       method: "POST", body: JSON.stringify({ project_id: projectId, ...body })
     }),
   runStatus: (runId: string) => request<RunStatus>(`/runs/${runId}/status`),

@@ -8,6 +8,30 @@ from app.models.auth import Role
 from tests.conftest import login_as
 
 
+async def test_own_windows_are_project_specific(client, session):
+    from app.models import Project
+    from tests.test_roles_panel import _world, _user, _login
+
+    *_, project, teacher, other = await _world(session)
+    second = Project(term_id=project.term_id, name='B')
+    session.add(second)
+    await session.commit()
+    await _user(session, 'teacher', Role.TEACHER, teacher_id=teacher.id)
+    _login(client, 'teacher')
+    windows = [{'day_of_week': day, 'start_ordinal': n, 'end_ordinal': n}
+               for day, n in ((0, 3), (4, 1))]
+    own = f'/api/teachers/{teacher.id}/availability'
+    theirs = f'/api/teachers/{other.id}/availability?project_id={project.id}'
+    url = f'{own}?project_id={project.id}'
+    assert client.put(url, json=windows).status_code == 204
+    assert sorted(client.get(url).json(), key=lambda w: w['day_of_week']) == windows
+    assert client.get(f'{own}?project_id={second.id}').json() == []
+    assert client.put(theirs, json=windows).status_code == 403
+    await login_as(client, session, 'manager', Role.SCHEDULER)
+    for path in (url, theirs):
+        assert client.put(path, json=windows).status_code == 204
+
+
 def _create(client, **payload):
     """استاد با هویت کامل؛ کد ملی از روی شمارهٔ استادی ساخته می‌شود تا یکتا بماند."""
     code = payload.setdefault("code", "100234")

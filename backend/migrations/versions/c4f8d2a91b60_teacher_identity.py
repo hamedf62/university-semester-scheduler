@@ -35,18 +35,18 @@ def upgrade() -> None:
     op.add_column(
         "teacher", sa.Column("national_code", sqlmodel.sql.sqltypes.AutoString(), nullable=True)
     )
-    op.alter_column("teacher", "code", existing_type=sa.String(), nullable=True)
+    with op.batch_alter_table("teacher") as batch:
+        batch.alter_column("code", existing_type=sa.String(), nullable=True)
     op.create_index("ix_teacher_first_name", "teacher", ["first_name"])
     op.create_index("ix_teacher_last_name", "teacher", ["last_name"])
     op.create_index("ix_teacher_national_code", "teacher", ["national_code"], unique=True)
-    op.create_index("ix_teacher_code", "teacher", ["code"], unique=True)
+
 
     op.add_column(
         "cohort_course", sa.Column("teacher_id", sa.Integer(), nullable=True)
     )
-    op.create_foreign_key(
-        "fk_cohort_course_teacher", "cohort_course", "teacher", ["teacher_id"], ["id"]
-    )
+    with op.batch_alter_table("cohort_course") as batch:
+        batch.create_foreign_key("fk_cohort_course_teacher", "teacher", ["teacher_id"], ["id"])
     op.create_index("ix_cohort_course_teacher_id", "cohort_course", ["teacher_id"])
 
     op.create_table(
@@ -64,13 +64,15 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_table("project_teacher")
     op.drop_index("ix_cohort_course_teacher_id", table_name="cohort_course")
-    op.drop_constraint("fk_cohort_course_teacher", "cohort_course", type_="foreignkey")
+    with op.batch_alter_table("cohort_course") as batch:
+        batch.drop_constraint("fk_cohort_course_teacher", type_="foreignkey")
     op.drop_column("cohort_course", "teacher_id")
-    op.drop_index("ix_teacher_code", table_name="teacher")
+
     op.drop_index("ix_teacher_national_code", table_name="teacher")
     op.drop_index("ix_teacher_last_name", table_name="teacher")
     op.drop_index("ix_teacher_first_name", table_name="teacher")
-    op.alter_column("teacher", "code", existing_type=sa.String(), nullable=False)
+    with op.batch_alter_table("teacher") as batch:
+        batch.alter_column("code", existing_type=sa.String(), nullable=False)
     op.drop_column("teacher", "national_code")
     op.drop_column("teacher", "last_name")
     op.drop_column("teacher", "first_name")

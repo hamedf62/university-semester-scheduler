@@ -10,8 +10,13 @@ _session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_com
 
 
 async def init_db() -> None:
+    from app.services.migrations import require_room_schema
+    from app.services.room_kinds import seed_room_kinds
+
     async with engine.begin() as conn:
+        await conn.run_sync(require_room_schema)
         await conn.run_sync(SQLModel.metadata.create_all)
+        await seed_room_kinds(conn)
 
 
 async def get_session():

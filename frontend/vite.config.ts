@@ -7,8 +7,7 @@ declare const process: { env: Record<string, string | undefined> };
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  // مسیر استقرار: پیش‌فرض برای همین سرور (https://ipb.dataplay.ir/scheduler/).
-  base: process.env.SPA_BASE ?? "/scheduler/",
+  base: process.env.SPA_BASE ?? "/",
   server: {
     port: 5173,
     proxy: {

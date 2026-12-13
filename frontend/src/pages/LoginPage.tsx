@@ -6,6 +6,7 @@ export function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [visible, setVisible] = useState(false);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -23,46 +24,29 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-base-200 flex items-center justify-center p-6">
-      <form onSubmit={submit} className="card bg-base-100 shadow-xl w-full max-w-sm p-8 space-y-4">
-        <div className="text-center space-y-2">
-          <div className="mx-auto w-12 h-12 rounded-2xl bg-primary/10 text-primary grid place-items-center text-2xl">
-            🗓
-          </div>
-          <h1 className="text-xl font-bold">سامانه برنامه‌ریزی ترمی</h1>
-          <p className="text-xs text-base-content/60">دانشکده علوم انسانی — دانشگاه یزد</p>
-        </div>
-
-        <label className="form-control">
-          <span className="label-text mb-1">نام کاربری</span>
-          <input
-            className="input input-bordered"
-            value={username}
-            autoComplete="username"
-            autoFocus
-            dir="ltr"
-            onChange={(e) => setUsername(e.target.value)}
-          />
-        </label>
-        <label className="form-control">
-          <span className="label-text mb-1">رمز عبور</span>
-          <input
-            type="password"
-            className="input input-bordered"
-            value={password}
-            autoComplete="current-password"
-            dir="ltr"
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </label>
-        {error && <p className="text-error text-sm">{error}</p>}
-        <button className="btn btn-primary" disabled={busy || !username.trim() || !password}>
-          {busy ? "در حال ورود…" : "ورود"}
-        </button>
-        <p className="text-xs text-base-content/60 text-center">
-          حساب کاربری را مدیر سامانه تعریف می‌کند.
-        </p>
-      </form>
-    </div>
+    <main className="login-shell">
+      <div className="login-layout">
+      <section className="login-intro" aria-label="معرفی سامانه">
+        <p className="login-kicker">دفتر برنامه‌ریزی دانشگاه</p>
+        <h1>برنامهٔ نیمسال</h1>
+        <p>ساعت حضور، ارائهٔ درس و ظرفیت کلاس‌ها را در یک برنامهٔ هفتگی هماهنگ کنید.</p>
+        <dl className="login-steps">
+          <div><dt>۰۱ · استاد</dt><dd>اعلام زمان‌های آزاد</dd></div>
+          <div><dt>۰۲ · گروه آموزشی</dt><dd>انتخاب درس‌های ترم</dd></div>
+          <div><dt>۰۳ · مدیریت آموزش</dt><dd>تخصیص فضا و بررسی برنامه</dd></div>
+        </dl>
+      </section>
+      <form onSubmit={submit} className="login-form" aria-labelledby="sign-in-title">
+        <h2 id="sign-in-title">ورود به سامانه</h2>
+        <p>با حساب دانشگاهی خود وارد شوید.</p>
+        <label htmlFor="username">نام کاربری</label>
+        <input id="username" className="input input-bordered" autoComplete="username" autoCapitalize="none" spellCheck={false} dir="auto" required value={username} onChange={e=>setUsername(e.target.value)}/>
+        <div className="password-caption"><label htmlFor="password">رمز عبور</label><button type="button" aria-controls="password" aria-pressed={visible} onClick={()=>setVisible(!visible)}>{visible?'پنهان کردن رمز':'نمایش رمز'}</button></div>
+        <input id="password" type={visible?'text':'password'} className="input input-bordered" autoComplete="current-password" dir="ltr" required value={password} onChange={e=>setPassword(e.target.value)}/>
+        {error && <p role="alert" className="text-error">{error}</p>}
+        <button className="login-submit" disabled={busy}>{busy?'در حال ورود…':'ورود'}</button>
+        <p className="login-help">حساب ندارید یا رمز را فراموش کرده‌اید؟ با مدیر سامانهٔ دانشگاه تماس بگیرید.</p>
+      </form></div>
+    </main>
   );
 }

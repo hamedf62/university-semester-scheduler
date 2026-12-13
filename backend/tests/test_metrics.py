@@ -40,3 +40,11 @@ def test_one_empty_slot_counts_two_hours_per_week():
     metrics = compute_metrics(instance, {"a": 1, "b": 3})
     assert metrics.teacher_gap_units == 8
     assert metrics.as_dict()["teacher_gap_hours"] == 4.0
+
+
+def test_week_weighted_seat_metrics():
+    room = Room(1, 'A', 'normal', 30)
+    inst = Instance((_m('a', 1, 1, (1,)),), (Slot(1, 0, 0),), (room,))
+    assert compute_metrics(inst, {}).as_dict()['room_fill_pct'] is None
+    values = compute_metrics(inst, {'a':1}, {'a':1}).as_dict()
+    assert [values[k] for k in ('room_waste_seats', 'used_seat_weeks', 'allocated_seat_weeks', 'empty_seat_weeks', 'room_fill_pct')] == [10,40,60,20,66.67]

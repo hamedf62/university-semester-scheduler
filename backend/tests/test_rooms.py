@@ -48,3 +48,34 @@ def test_impossible_capacity_raises():
     instance = Instance(meetings=(_m("a", 90), _m("b", 90)), slots=SLOTS, rooms=ROOMS)
     with pytest.raises(RuntimeError):
         assign_rooms(instance, {"a": 1, "b": 1})
+
+
+@pytest.mark.parametrize('caps, demand', [
+    ([30,100], [(10,(0,1)),(20,(0,)),(20,(1,))]),
+    ([20,40,100], [(10,(0,1)),(40,(0,)),(40,(1,))]),
+    ([20,40,100], [(10,(0,1)),(10,(0,)),(35,(0,)),(90,(1,))]),
+])
+def test_best_fit_matches_week_weighted_oracle(caps, demand):
+    from itertools import product
+
+    rooms = tuple(Room(i,str(i),'normal',cap) for i,cap in enumerate(caps))
+    meetings = tuple(_m(str(i),pop,weeks=weeks) for i,(pop,weeks) in enumerate(demand))
+    inst = Instance(meetings, SLOTS, rooms)
+    def cost(ids):
+        occupancy = [(r,w) for r,(_,ws) in zip(ids,demand) for w in ws]
+        if len(set(occupancy)) != len(occupancy) or any(caps[r]<p for r,(p,_) in zip(ids,demand)):
+            return float('inf')
+        return sum(len(ws)*(caps[r]-p) for r,(p,ws) in zip(ids,demand))
+    from app.solver.rooms import match_rooms
+    matched = match_rooms(inst, {m.key:1 for m in meetings}, minimize_room_waste=True)
+    assert matched.status == 'optimal'
+    by_key = {a.meeting_key:a.room_id for a in matched.assignments}
+    assert cost([by_key[m.key] for m in meetings]) == min(map(cost,product(range(len(caps)),repeat=len(demand))))
+
+
+def test_room_budget_exhausted_returns_complete_unproven_match():
+    from app.solver.rooms import match_rooms
+    inst = Instance((_m('a',20),_m('b',90)), SLOTS, ROOMS)
+    matched = match_rooms(inst, {'a':1,'b':1}, minimize_room_waste=True, seconds=0)
+    assert matched.status == 'feasible'
+    assert len({a.room_id for a in matched.assignments}) == 2

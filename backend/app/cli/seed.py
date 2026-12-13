@@ -15,6 +15,7 @@ from app.models import (
 from app.models.auth import Role, User, UserProgram
 from app.models.enums import Degree, RoomType, SemesterType
 from app.services.auth import hash_password
+from app.services.room_kinds import require_assignable_kind
 
 random.seed(11)
 
@@ -34,6 +35,8 @@ async def seed() -> None:
             print("داده از قبل موجود است.")
             return
 
+        for kind in (RoomType.NORMAL.value, RoomType.COMPUTER_SITE.value):
+            await require_assignable_kind(session, kind)
         term = Term(
             code="1404-1", year=1404, semester=SemesterType.FIRST,
             start_date=date(2025, 9, 23), end_date=date(2026, 1, 21), total_weeks=16,

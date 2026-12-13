@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { useMe } from "../lib/roles";
+import { canEditContent, useMe } from "../lib/roles";
 import { ProjectPicker } from "../components/ProjectPicker";
 import { WeeklyPlanner } from "../components/WeeklyPlanner";
 import { TeacherAvailabilityPanel } from "../components/TeacherAvailabilityPanel";
@@ -19,7 +19,7 @@ export function MyAvailabilityPage() {
     }
   }, [teachers.data, teacherId]);
 
-  const onlySelf = me?.role === "teacher";
+  const onlySelf = !canEditContent(me);
   return (
     <section className="space-y-4">
       <div className="flex flex-wrap items-center gap-4">
@@ -35,7 +35,7 @@ export function MyAvailabilityPage() {
         </div>
         <ProjectPicker value={projectId} onChange={setProjectId} />
         {!onlySelf && (
-          <select className="select select-bordered select-sm" value={teacherId ?? ""}
+          <select aria-label="استاد" className="select select-bordered select-sm" value={teacherId ?? ""}
             onChange={(e) => setTeacherId(Number(e.target.value))}>
             {teachers.data?.map((t) => (
               <option key={t.id} value={t.id}>{t.name}{t.is_self ? " (من)" : ""}</option>

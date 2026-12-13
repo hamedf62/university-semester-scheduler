@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { TimetableGrid } from "../components/TimetableGrid";
 import { api, type Report, type ScheduleRow } from "../lib/api";
-import { DAYS, colorFor, fa, weekLabel } from "../lib/format";
+import { DAYS, GOAL_LABELS, colorFor, fa, weekLabel } from "../lib/format";
 
 type View = "grid" | "flat" | "teacher" | "group" | "room";
 
@@ -47,9 +47,15 @@ export function ReportPage() {
         <a className="btn btn-sm btn-success" href={api.exportUrl(runId!)}>خروجی Excel</a>
       </div>
 
+      {report.data && <details className="card bg-base-100 p-4"><summary>سیاست و نتیجهٔ این اجرا</summary>
+        <p>وضعیت اجرا: {report.data.status ?? 'ثبت نشده'}</p><p>ترتیب هدف‌ها: {report.data.policy?.enabled_goals.map(g=>GOAL_LABELS[g]??g).join('، ') ?? 'ثبت نشده'}</p>
+        {report.data.unassigned?.map(s=><p key={`${s.section_id}-${s.meeting_index}`}>{s.course_name}: {s.reason}</p>)}
+      </details>}
       {goals.data && (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <MiniStat label="جلسات" value={`${fa(goals.data.metrics.scheduled_sessions)} / ${fa(goals.data.metrics.total_sessions)}`} />
+          <MiniStat label="جلسات تخصیص‌نیافته" value={fa(goals.data.metrics.unassigned_sessions)} />
+          <MiniStat label="اشغال کلاس‌های تخصیص‌یافته" value={goals.data.metrics.room_fill_pct == null ? 'ثبت نشده' : `${fa(goals.data.metrics.room_fill_pct)}٪`} />
           <MiniStat label="وقفهٔ استاد" value={`${fa(goals.data.metrics.teacher_gap_hours)} ساعت`} />
           <MiniStat label="کلاس ۱۲–۱۴" value={fa(goals.data.metrics.sessions_by_ordinal?.["2"] ?? 0)} />
           <MiniStat label="روزهای حضور استاد" value={fa(goals.data.metrics.teacher_presence_days)} />

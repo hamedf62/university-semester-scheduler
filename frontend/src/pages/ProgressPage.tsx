@@ -147,6 +147,12 @@ export function ProgressPage() {
         <div className="alert alert-error">{(progress.error as Error).message}</div>
       )}
 
+      {report && totals && <ol aria-label="مراحل آماده‌سازی" className="grid gap-3 md:grid-cols-4">
+        <li>۱. ساعت حضور: {fa(totals.with_availability)} از {fa(totals.teachers)} استاد {me.data?.role !== 'education_admin' && <Link className="link" to="/availability">ثبت حضور</Link>}</li>
+        <li>۲. ارائه‌ها: {fa(totals.sections)} گروه درسی {me.data?.role !== 'education_admin' && <Link className="link" to="/offerings">انتخاب درس</Link>}</li>
+        <li>۳. فضاها: {fa(totals.rooms)} کلاس {['scheduler','education_admin'].includes(me.data?.role??'') && <Link className="link" to="/rooms">مدیریت ظرفیت</Link>}</li>
+        <li>۴. حل: {report.ready?'آماده':'نیازمند رفع موانع'} {me.data?.role==='scheduler'&&<Link className="link" to={`/projects/${projectId}`}>پیش‌بررسی و اجرا</Link>}</li>
+      </ol>}
       {report && tab === "progress" && (
         <>
           <div className="grid gap-3 md:grid-cols-4">
@@ -369,7 +375,7 @@ export function ProgressPage() {
                             type="checkbox"
                             className="toggle toggle-sm toggle-success"
                             checked={room.in_term_active}
-                            disabled={toggleRoom.isPending}
+                            disabled={toggleRoom.isPending || !room.is_active || !['education_admin','scheduler'].includes(me.data?.role ?? '')}
                             onChange={() => toggleRoom.mutate(room)}
                           />
                         </td>

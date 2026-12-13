@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { RoomKindSelect } from "../components/RoomKindSelect";
 import { ProjectPicker } from "../components/ProjectPicker";
 
 /** انتخاب دروس قابل ارائهٔ ترم؛ فقط دروس رشته‌های مجاز کاربر نمایش داده می‌شود. */
@@ -17,11 +18,11 @@ export function OfferingsPage() {
     enabled: projectId !== null
   });
 
+  // Room metadata changes must not replace pending checkbox edits.
+  const selectedIds = JSON.stringify((offerings.data ?? []).filter(o => o.selected).map(o => o.course_id).sort((a,b) => a-b));
   useEffect(() => {
-    if (offerings.data) {
-      setPicked(new Set(offerings.data.filter((o) => o.selected).map((o) => o.course_id)));
-    }
-  }, [offerings.data]);
+    setPicked(new Set<number>(JSON.parse(selectedIds)));
+  }, [projectId, selectedIds]);
 
   const programs = useMemo(() => {
     const map = new Map<number, string>();
@@ -90,13 +91,19 @@ export function OfferingsPage() {
             </div>
             <div className="grid gap-1 md:grid-cols-2">
               {items.map((o) => (
-                <label key={`${o.program_id}-${o.course_id}`} className="flex items-center gap-2 cursor-pointer">
+                <div key={`${o.program_id}-${o.course_id}`}><label className="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" className="checkbox checkbox-sm checkbox-primary"
                     checked={picked.has(o.course_id)} onChange={() => toggle(o.course_id)} />
                   <span>{o.name}</span>
                   <span className="text-xs opacity-60">{o.code} · {o.units} واحد · {o.program}</span>
                   {!o.is_required && <span className="badge badge-ghost badge-sm">اختیاری</span>}
                 </label>
+                {o.selected && picked.has(o.course_id) && projectId !== null && <RoomKindSelect inherit label={`کاربری این ترم: ${o.name}`} value={o.required_room_type??null} onChange={async value=>{
+                  const id=projectId;
+                  try { await api.offeringKind(id,o.course_id,value); queryClient.setQueryData<typeof offerings.data>(['offerings',id],old=>old?.map(row=>row.course_id===o.course_id?{...row,required_room_type:value}:row)); setMessage('کاربری ترم ذخیره شد.'); }
+                  catch(error){setMessage(`خطا: ${(error as Error).message}`);}
+                }}/>}
+                </div>
               ))}
             </div>
           </div>

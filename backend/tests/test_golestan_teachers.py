@@ -84,6 +84,19 @@ def test_pub_matches_the_documented_report_1131_spec():
     )
 
 
+def test_settings_load_project_env_as_fallback(tmp_path, monkeypatch):
+    module = tmp_path / "backend/app/services/golestan.py"
+    module.parent.mkdir(parents=True)
+    (tmp_path / ".env").write_text("GOLESTAN_LOGIN=root\nGOLESTAN_PASS=root\n")
+    (tmp_path / "backend/.env").write_text("GOLESTAN_PASS=backend\n")
+    monkeypatch.setattr("app.services.golestan.__file__", str(module))
+    for key in ("GOLESTAN_LOGIN", "GOLESTAN_PASS"):
+        monkeypatch.setenv(key, "")
+        monkeypatch.delenv(key)
+    settings = GolestanSettings.from_env()
+    assert (settings.login, settings.password) == ("root", "backend")
+
+
 def test_pub_filters_only_the_requested_fields():
     xml = build_pub_xml({4: ("18", "18")})
     assert '<N id="4" F1="18" T1="18"' in xml
@@ -257,6 +270,13 @@ def golestan_server():
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+async def test_direct_fetch_ignores_ambient_proxy(golestan_server, monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("NO_PROXY", "")
+    settings = GolestanSettings(url=golestan_server, login="test", password="test")
+    assert len(await fetch_teachers(settings)) == 3
 
 
 async def test_fetch_posts_documented_parameters(golestan_server):

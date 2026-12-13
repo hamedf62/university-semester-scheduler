@@ -77,7 +77,7 @@ async def term_rooms(project_id: int, session: AsyncSession = Depends(get_sessio
             "faculty_id": room.faculty_id,
             "is_active": room.is_active,
             "in_term_active": (
-                states[room.id].is_active if room.id in states else room.is_active
+                room.is_active and (room.id not in states or states[room.id].is_active)
             ),
             "note": states[room.id].note if room.id in states else "",
         }
@@ -90,7 +90,7 @@ async def set_room_state(
     project_id: int,
     room_id: int,
     payload: RoomStateIn,
-    user: User = Depends(staff),
+    user: User = Depends(require_role(Role.SCHEDULER, Role.EDUCATION_ADMIN)),
     session: AsyncSession = Depends(get_session),
 ):
     """فعال/غیرفعال کردن یک کلاس فقط برای همین ترم."""

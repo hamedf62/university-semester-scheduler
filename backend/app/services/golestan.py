@@ -80,9 +80,10 @@ def _load_env() -> None:
         from dotenv import load_dotenv
     except ImportError:  # pragma: no cover - dotenv اختیاری است
         return
-    path = Path(__file__).resolve().parents[2] / ".env"
-    if path.exists():
-        load_dotenv(dotenv_path=path, override=False)
+    backend = Path(__file__).resolve().parents[2]
+    for path in (backend / ".env", backend.parent / ".env"):
+        if path.is_file():
+            load_dotenv(dotenv_path=path, override=False)
 
 
 @dataclass(frozen=True)
@@ -205,7 +206,9 @@ def _post(settings: GolestanSettings, body: bytes) -> str:
     if settings.cookies:
         headers["Cookie"] = settings.cookies
     try:
-        with httpx.Client(proxy=proxy or None, timeout=settings.timeout, follow_redirects=True) as client:
+        with httpx.Client(
+            proxy=proxy or None, trust_env=False, timeout=settings.timeout, follow_redirects=True
+        ) as client:
             response = client.post(settings.url, content=body, headers=headers)
     except httpx.ProxyError as exc:
         raise GolestanError(

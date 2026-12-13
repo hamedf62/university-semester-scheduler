@@ -1,0 +1,11 @@
+**
+!package.json
+!package-lock.json
+!vite.config.ts
+!tsconfig.json
+!index.html
+!nginx.conf
+!src/
+!src/**/*.ts
+!src/**/*.tsx
+!src/**/*.css

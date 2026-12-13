@@ -81,3 +81,12 @@ def test_goal_value_reports_unassigned():
     instance = _instance()
     assert goal_value(instance, "unassigned", {}) == 4
     assert goal_value(instance, "noon", {"a#0": 3}) == 1
+
+
+def test_gap_priority_prefers_contiguous_even_if_middle_unavailable():
+    from app.solver.metrics import compute_metrics
+    inst = Instance((_m('a', 1, 1, 1, (1,)), _m('b', 2, 1, 2, (2, 4))), SLOTS, ROOMS)
+    separated = {'a': 1, 'b': 4}
+    assert compute_metrics(inst, separated).as_dict()['teacher_gap_hours'] == 8
+    result = solve_lexicographic(inst, SolveConfig(enabled_goals=['unassigned','teacher_gap']))
+    assert result.placements == {'a': 1, 'b': 2}

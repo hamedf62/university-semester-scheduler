@@ -28,11 +28,13 @@ def greedy_solution(instance: Instance, seed: int = 42) -> dict[str, int]:
         for week in instance.weeks:
             for kind in {room.kind for room in instance.rooms}:
                 free[(slot.id, week, kind)] = sorted(
-                    room.capacity for room in instance.rooms if room.kind == kind
+                    room.capacity for room in instance.rooms if room.kind == kind and slot.id not in room.unavailable_slots
                 )
 
     teacher_busy: set[tuple[int, int, int]] = set()
-    section_days: set[tuple[int, int]] = set()
+    section_days = defaultdict(int)
+    group_busy = set()
+    teacher_load = defaultdict(int)
     teacher_slots: dict[int, list[int]] = defaultdict(list)
     ordinals = {slot.id: (slot.day, slot.ordinal) for slot in slots}
     placements: dict[str, int] = {}
@@ -47,6 +49,9 @@ def greedy_solution(instance: Instance, seed: int = 42) -> dict[str, int]:
         ),
     )
     for meeting in meetings:
+        limit = instance.teacher_max_sessions.get(meeting.teacher_id)
+        if limit is not None and any(teacher_load[meeting.teacher_id, w] >= limit for w in meeting.weeks):
+            continue
         penalty = DEGREE_SLOT_PENALTY.get(meeting.degree, DEGREE_SLOT_PENALTY["bachelor"])
         best = None
         best_score = None
@@ -58,13 +63,15 @@ def greedy_solution(instance: Instance, seed: int = 42) -> dict[str, int]:
                 (meeting.teacher_id, slot.id, week) in teacher_busy for week in meeting.weeks
             ):
                 continue
-            if (meeting.section_id, slot.day) in section_days:
+            if any((g, slot.id, w) in group_busy for g in meeting.group_ids for w in meeting.weeks):
+                continue
+            if section_days[(meeting.section_id, slot.day)] >= instance.max_sessions_per_day_per_section:
                 continue
 
             capacity = None
             rooms_ok = True
             for week in meeting.weeks:
-                pool = free[(slot.id, week, meeting.room_kind)]
+                pool = free.get((slot.id, week, meeting.room_kind), ())
                 fitting = [cap for cap in pool if cap >= meeting.population]
                 if not fitting:
                     rooms_ok = False
@@ -84,9 +91,11 @@ def greedy_solution(instance: Instance, seed: int = 42) -> dict[str, int]:
             continue
 
         placements[meeting.key] = best.id
-        section_days.add((meeting.section_id, best.day))
+        section_days[(meeting.section_id, best.day)] += 1
+        group_busy.update((g, best.id, w) for g in meeting.group_ids for w in meeting.weeks)
         if meeting.teacher_id is not None:
             for week in meeting.weeks:
+                teacher_load[meeting.teacher_id, week] += 1
                 teacher_busy.add((meeting.teacher_id, best.id, week))
             teacher_slots[meeting.teacher_id].append(best.id)
         capacity = int(best_capacity or 0)

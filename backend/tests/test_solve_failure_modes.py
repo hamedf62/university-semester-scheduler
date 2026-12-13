@@ -50,3 +50,34 @@ def test_feasible_conflict_still_assigns_one():
 def test_worker_count_is_positive():
     assert SolveConfig().worker_count() >= 1
     assert SolveConfig(workers=4).worker_count() == 4
+
+
+@pytest.mark.parametrize('case', ['group', 'teacher_load', 'closed_room', 'daily_limit'])
+def test_coverage_only_fallback_respects_hard_limits(case):
+    from dataclasses import replace
+
+    a = _meeting('a', 1)
+    b = replace(a, key='b', teacher_id=2, section_id=2)
+    slots = SLOTS + (Slot(id=2, day=0, ordinal=1),)
+    rooms = ROOMS + (Room(id=2, code='B', kind='normal', capacity=40),)
+    limits = {}
+    if case == 'teacher_load':
+        b = replace(b, teacher_id=1, allowed_slots=(2,))
+        limits = {1: 1}
+    elif case == 'closed_room':
+        b = replace(b, group_ids=())
+        rooms = (rooms[0], replace(rooms[1], unavailable_slots=frozenset({1})))
+    elif case == 'daily_limit':
+        b = replace(b, section_id=1, allowed_slots=(2,))
+    instance = Instance((a, b), slots, rooms, teacher_max_sessions=limits, max_sessions_per_day_per_section=2)
+    result = solve_lexicographic(instance, SolveConfig(total_seconds=0.5, enabled_goals=['unassigned']))
+    assert result.assigned_count == (2 if case == 'daily_limit' else 1)
+
+
+def test_weekly_teacher_limit_allows_alternating_weeks():
+    from dataclasses import replace
+    a = replace(_meeting('a', 1), weeks=(0,))
+    b = replace(a, key='b', section_id=2, weeks=(1,))
+    instance = Instance((a,b), SLOTS, ROOMS, teacher_max_sessions={1:1})
+    result = solve_lexicographic(instance, SolveConfig(enabled_goals=['unassigned']))
+    assert result.assigned_count == 2

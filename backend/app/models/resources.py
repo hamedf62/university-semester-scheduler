@@ -2,7 +2,15 @@ from typing import Optional
 
 from sqlmodel import Field, SQLModel
 
-from app.models.enums import RoomType
+
+
+
+class RoomKind(SQLModel, table=True):
+    __tablename__ = "room_kind"
+
+    code: str = Field(primary_key=True, max_length=64)
+    label: str = Field(max_length=100)
+    is_active: bool = True
 
 
 class Classroom(SQLModel, table=True):
@@ -14,7 +22,7 @@ class Classroom(SQLModel, table=True):
     building: str = Field(default="")
     faculty_id: Optional[int] = Field(default=None, foreign_key="faculty.id", index=True)
     capacity: int = Field(ge=1)
-    type: RoomType = Field(default=RoomType.NORMAL)
+    type: str = Field(default="normal", max_length=64, foreign_key="room_kind.code")
     is_active: bool = Field(default=True)
 
 

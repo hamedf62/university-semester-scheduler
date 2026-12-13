@@ -21,6 +21,7 @@ from app.models import (
 )
 from app.models.auth import CohortCourse
 from app.models.enums import RoomType
+from app.services.effective_kind import effective_room_kind, offering_kinds
 from app.services.term_data import active_classrooms
 
 
@@ -83,6 +84,7 @@ async def generate_sections(
             )
 
     rooms = await active_classrooms(session, project_id)
+    term_kinds = await offering_kinds(session, project_id)
     sizes: dict[str, int] = {}
     for room in rooms:
         kind = _kind(room)
@@ -130,12 +132,8 @@ async def generate_sections(
         if course is None or (course_id, teacher_id) in already:
             continue
 
-        capacity = sizes.get(
-            course.required_room_type.value
-            if isinstance(course.required_room_type, RoomType)
-            else str(course.required_room_type or RoomType.NORMAL.value),
-            0,
-        )
+        kind = effective_room_kind(None, term_kinds.get(course_id), course.required_room_type)
+        capacity = sizes.get(kind, 0)
 
         # بزرگ‌ترین گروه‌ها اول تا بسته‌بندی ظرفیت بهینه شود (first-fit decreasing)
         bins: list[list] = []
@@ -155,7 +153,7 @@ async def generate_sections(
                 teacher_id=teacher_id,
                 code=f"{index:02d}",
                 population=sum(item.population for item in bucket),
-                required_room_type=course.required_room_type,
+                required_room_type=None,
             )
             session.add(section)
             await session.flush()

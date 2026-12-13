@@ -115,6 +115,28 @@ async def test_shared_course_splits_when_capacity_is_tight(session):
     assert len({s.code for s in sections}) == 2
 
 
+async def test_term_kind_guides_generation_and_instance(session):
+    from app.models.auth import TermCourse
+    from app.services.instance_builder import build_instance
+
+    _, course, groups, teacher = await _seed(session, capacities=[80], populations=[20, 20])
+    course.units = 2
+    a = TermCourse(project_id=1, course_id=course.id, required_room_type='computer_site')
+    session.add_all([a, TermCourse(project_id=2, course_id=course.id, required_room_type='normal'),
+                     Classroom(code='site', name='site', type=RoomType.COMPUTER_SITE, capacity=30)])
+    await _link(session, groups, course, teacher)
+    assert await generate_sections(session, project_id=1) == 2
+    sections = (await session.execute(select(Section))).scalars().all()
+    assert [s.required_room_type for s in sections] == [None, None]
+    assert [m.room_kind for m in (await build_instance(session, 1)).meetings] == ['computer_site'] * 2
+    sections[0].required_room_type = 'normal'
+    a.required_room_type = 'lab'
+    await session.commit()
+    instance = await build_instance(session, 1)
+    assert {m.section_id: m.room_kind for m in instance.meetings} == {
+        sections[0].id: 'normal', sections[1].id: 'lab'}
+
+
 async def test_generate_is_idempotent(session):
     program, course, groups, teacher = await _seed(session, capacities=[60], populations=[20])
     await _link(session, groups, course, teacher)
