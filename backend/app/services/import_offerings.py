@@ -502,15 +502,17 @@ async def import_workbook(
         if key in ambiguous:
             group = f"{section.course_code}_{section.section_code}"
             codes = (group_codes or {}).get(group) or set()
-            chosen = next((row for row in candidates if row.code in codes), None)  # type: ignore[assignment]
+            # دقیقاً یک تطبیق لازم است؛ اگر فهرست همان گروه هر دو هم‌نام را
+            # داشت، انتخاب «اولین» حدس بی‌پشتوانه است.
+            matches = [row for row in candidates if row.code in codes]
+            chosen = matches[0] if len(matches) == 1 else None  # type: ignore[assignment]
             if chosen is None:
                 overall = teacher_votes.get(key)
                 if overall:
                     top = overall.most_common()
                     if len(top) == 1 or top[0][1] > top[1][1]:
-                        chosen = next(
-                            (row for row in candidates if row.code == top[0][0]), None
-                        )  # type: ignore[assignment]
+                        matches = [row for row in candidates if row.code == top[0][0]]
+                        chosen = matches[0] if len(matches) == 1 else None
             if chosen is None:
                 continue
         section_teacher[f"{section.course_code}_{section.section_code}"] = chosen.id

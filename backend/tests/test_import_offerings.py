@@ -5,6 +5,7 @@
 نمی‌گرفت.
 """
 
+from sqlalchemy import delete
 from sqlmodel import select
 
 from app.services.import_offerings import (
@@ -92,6 +93,38 @@ async def test_import_leaves_ambiguous_names_unassigned(session):
     section = await session.scalar(select(Section))
     assert section.teacher_id is None
     assert any("هم‌نام" in warning for warning in result.warnings)
+
+
+async def test_import_resolves_homonym_from_course_group_roster(session):
+    """گزارش ۱۲۴۸ تنها وقتی تفکیک می‌کند که فهرست گروه دقیقاً یک هم‌نام را داشته باشد."""
+    from app.models import Section, Teacher
+    from app.services.import_offerings import import_workbook
+
+    for code in ("1001", "1002"):
+        session.add(
+            Teacher(first_name="محمد", last_name="زارع", name="محمد زارع", code=code)
+        )
+    await session.commit()
+
+    meeting = ParsedSession(
+        "ت", 0, "08:00", "10:00", "both", "کلاس ۱۲۳", "H-123", "کلاس ۱۲۳", "normal"
+    )
+    offering = ParsedSection(
+        "101", "01", "درس", 2, 0, 30, 25, "", "زارع محمد", "مدیریت", [meeting]
+    )
+
+    # فهرست گروه هر دو هم‌نام را دارد → حدس زده نمی‌شود.
+    ambiguous = ParsedWorkbook("علوم انسانی یزد", "18", [offering])
+    await import_workbook(session, ambiguous, group_codes={"101_01": {"1001", "1002"}})
+    assert (await session.scalar(select(Section))).teacher_id is None
+    await session.execute(delete(Section))
+    await session.commit()
+
+    # فهرست گروه تنها یکی را دارد → همان انتخاب می‌شود.
+    resolved = ParsedWorkbook("علوم انسانی یزد", "18", [offering])
+    await import_workbook(session, resolved, group_codes={"101_01": {"1002"}})
+    teacher = await session.scalar(select(Teacher).where(Teacher.code == "1002"))
+    assert (await session.scalar(select(Section))).teacher_id == teacher.id
 
 
 def test_parse_workbook_extracts_classrooms_from_arabic_sheet(tmp_path):
