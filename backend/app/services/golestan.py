@@ -294,6 +294,9 @@ def parse_teachers(xml_text: str, *, faculty: str = "", department: str = "") ->
             raise GolestanError((element.text or "").strip())
 
     teachers: list[GolestanTeacher] = []
+    # گلستان استادی را که در چند دانشکده/گروه عضو است چند بار برمی‌گرداند؛
+    # ردیف تکراری (همان شمارهٔ استادی و همان نام) نباید «تعارض تکراری» بسازد.
+    seen: set[tuple[str, str, str]] = set()
     for element in root.iter():
         tag = _TAG_RE.sub("", element.tag).lower()
         if tag not in {"n", "p", "row", "r"}:
@@ -302,8 +305,13 @@ def parse_teachers(xml_text: str, *, faculty: str = "", department: str = "") ->
         if not any(alias in values for aliases in _ALIASES.values() for alias in aliases):
             continue
         teacher = _to_teacher(values, faculty=faculty, department=department)
-        if teacher is not None:
-            teachers.append(teacher)
+        if teacher is None:
+            continue
+        signature = (teacher.code, teacher.first_name, teacher.last_name)
+        if teacher.code and signature in seen:
+            continue
+        seen.add(signature)
+        teachers.append(teacher)
     return teachers
 
 

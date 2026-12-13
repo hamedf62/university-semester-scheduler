@@ -73,7 +73,10 @@ SESSION_RE = re.compile(
     r"درس\((?P<kind>[^)]+)\):\s*(?P<day>.+?)\s*(?P<start>\d{1,2}:\d{2})-(?P<end>\d{1,2}:\d{2})"
     r"\s*(?P<parity>ف|ز)?\s*مکان:\s*(?P<place>.*)$"
 )
-CLASS_ROOM_RE = re.compile(r"كلاس(?:\s*شماره)?\s*(?P<num>\d+)\s*-?\s*(?P<building>.*)$")
+#: `normalise()` پیش از تطبیق `ك`/`ي` عربی را به `ک`/`ی` فارسی تبدیل می‌کند، پس
+#: الگو هم باید با حروف فارسی نوشته شود؛ وگرنه هیچ شمارهٔ کلاسی تطبیق نمی‌خورد و
+#: همهٔ کلاس‌ها کد `R-…` می‌گیرند.
+CLASS_ROOM_RE = re.compile(r"کلاس(?:\s*شماره)?\s*(?P<num>\d+)\s*-?\s*(?P<building>.*)$")
 
 
 def normalise(text) -> str:
@@ -82,6 +85,15 @@ def normalise(text) -> str:
     value = str(text).translate(PERSIAN_DIGITS)
     value = value.replace("ي", "ی").replace("ك", "ک").replace("\u200c", " ")
     return SPACES.sub(" ", value).strip()
+
+
+def name_key(full_name: str) -> str:
+    """کلید تطبیق نام، مستقل از ترتیب واژه‌ها.
+
+    گلستان نام خانوادگی را مقدم می‌آورد («آرام مهدیه») و سامانه «مهدیه آرام»
+    ذخیره می‌کند؛ بدون این کلید هیچ استادی تطبیق نمی‌خورد.
+    """
+    return " ".join(sorted(set(normalise(full_name).split())))
 
 
 def to_int(value, default: int | None = None) -> int | None:
@@ -311,6 +323,29 @@ def _slot_for(start: str, end: str) -> int | None:
     return None
 
 
+def resolve_teacher_codes(
+    workbook: ParsedWorkbook, group_codes: dict[str, set[str]] | None
+) -> dict[str, Counter[str]]:
+    """رأی هر نام استاد به شماره‌های استادی، از گزارش ۱۲۴۸ گلستان.
+
+    فایل ارائه گزارش ۱۱۳۱ فقط نام استاد را دارد و در هم‌نامی نمی‌شود حدس زد.
+    گزارش ۱۲۴۸ هر گروه درس را با شمارهٔ استادی می‌دهد، پس برای هر نام،
+    شماره‌هایی که واقعاً در گروه‌های همان نام تدریس می‌کنند جمع می‌شود.
+    """
+    votes: dict[str, Counter[str]] = {}
+    if not group_codes:
+        return votes
+    for section in workbook.sections:
+        if not section.teacher_name:
+            continue
+        key = f"{section.course_code}_{section.section_code}"
+        found = group_codes.get(key)
+        if not found:
+            continue
+        votes.setdefault(name_key(section.teacher_name), Counter()).update(found)
+    return votes
+
+
 async def import_workbook(
     session: AsyncSession,
     workbook: ParsedWorkbook,
@@ -318,8 +353,12 @@ async def import_workbook(
     project_name: str | None = None,
     term_code: str = "1405-1",
     replace: bool = True,
+    group_codes: dict[str, set[str]] | None = None,
 ) -> ImportResult:
     warnings = list(workbook.warnings)
+    # هم‌نام‌ها تنها با شمارهٔ استادی قابل تفکیک‌اند؛ رأی گزارش ۱۲۴۸ بدون آن
+    # نام مبهم عمداً بی‌استاد می‌ماند تا حدسی ثبت نشود.
+    teacher_votes = resolve_teacher_codes(workbook, group_codes)
     # Validate before the first commit (especially before replacing sections).
     kinds = {meeting.room_type for section in workbook.sections for meeting in section.sessions}
     for kind in sorted(kinds | {'normal'}):
@@ -413,33 +452,83 @@ async def import_workbook(
     }
 
     # ── استادان ────────────────────────────────────────────────────────────
+    # کلید تطبیق، مجموعهٔ مرتب‌شدهٔ واژه‌های نام است نه ترتیب آن: فایل گلستان
+    # نام خانوادگی را مقدم می‌آورد («آرام مهدیه») ولی رکورد استادِ سامانه
+    # «مهدیه آرام» ذخیره می‌شود؛ کلید مستقیم، هیچ استادی را تطبیق نمی‌داد و
+    # همهٔ گروه‌های درس بی‌استاد وارد می‌شدند.
     names = sorted({s.teacher_name for s in workbook.sections if s.teacher_name})
-    existing_teachers = {
-        teacher.name: teacher
-        for teacher in (await session.execute(select(Teacher))).scalars().all()
-    }
-    for index, name in enumerate(names, start=1):
-        if name in existing_teachers:
+    by_key: dict[str, list[Teacher]] = {}
+    for teacher in (await session.execute(select(Teacher))).scalars().all():
+        by_key.setdefault(
+            name_key(teacher.name or f"{teacher.first_name} {teacher.last_name}"), []
+        ).append(teacher)
+    for name in names:
+        if name_key(name) in by_key:
             continue
         first, last = split_full_name(name)
-        teacher = Teacher(
-            first_name=first,
-            last_name=last,
-            name=f"{first} {last}".strip(),
-            # شمارهٔ استادیِ واقعی در فایل گلستان نیست؛ عدد ساختگی نمی‌سازیم و
-            # مدیر آموزش آن را در صفحهٔ اساتید تکمیل می‌کند.
-            code=None,
-            national_code=None,
-            faculty_id=faculty.id,
-            max_sessions_per_week=40,
-            is_active=True,
+        session.add(
+            Teacher(
+                first_name=first,
+                last_name=last,
+                name=f"{first} {last}".strip(),
+                # شمارهٔ استادیِ واقعی در فایل گلستان نیست؛ عدد ساختگی نمی‌سازیم و
+                # مدیر آموزش آن را در صفحهٔ اساتید تکمیل می‌کند.
+                code=None,
+                national_code=None,
+                faculty_id=faculty.id,
+                max_sessions_per_week=40,
+                is_active=True,
+            )
         )
-        session.add(teacher)
     await session.commit()
-    teachers = {
-        teacher.name: teacher
-        for teacher in (await session.execute(select(Teacher))).scalars().all()
-    }
+    by_key.clear()
+    for teacher in (await session.execute(select(Teacher))).scalars().all():
+        by_key.setdefault(
+            name_key(teacher.name or f"{teacher.first_name} {teacher.last_name}"), []
+        ).append(teacher)
+    # هم‌نام‌ها با «شمارهٔ استادی» تفکیک می‌شوند؛ کلید بدون شماره تنها وقتی
+    # یک رکورد دارد قابل اعتماد است. رأیِ گروه درس در گزارش ۱۲۴۸ ملاک است و
+    # اگر آن گروه رأی روشنی نداشته باشد، کل رأی‌های همان نام بررسی می‌شود.
+    ambiguous: set[str] = {key for key, rows in by_key.items() if len(rows) > 1}
+    section_teacher: dict[str, int | None] = {}
+    for section in workbook.sections:
+        if not section.teacher_name:
+            continue
+        key = name_key(section.teacher_name)
+        candidates = by_key.get(key, [])
+        if not candidates:
+            continue
+        chosen = candidates[0]
+        if key in ambiguous:
+            group = f"{section.course_code}_{section.section_code}"
+            codes = (group_codes or {}).get(group) or set()
+            chosen = next((row for row in candidates if row.code in codes), None)  # type: ignore[assignment]
+            if chosen is None:
+                overall = teacher_votes.get(key)
+                if overall:
+                    top = overall.most_common()
+                    if len(top) == 1 or top[0][1] > top[1][1]:
+                        chosen = next(
+                            (row for row in candidates if row.code == top[0][0]), None
+                        )  # type: ignore[assignment]
+            if chosen is None:
+                continue
+        section_teacher[f"{section.course_code}_{section.section_code}"] = chosen.id
+    for key in sorted(ambiguous):
+        total = sum(1 for s in workbook.sections if s.teacher_name and name_key(s.teacher_name) == key)
+        resolved = sum(
+            1
+            for s in workbook.sections
+            if s.teacher_name
+            and name_key(s.teacher_name) == key
+            and f"{s.course_code}_{s.section_code}" in section_teacher
+        )
+        if resolved < total:
+            warnings.append(
+                f"«{by_key[key][0].name}» {len(by_key[key])} رکورد هم‌نام دارد و "
+                f"{total - resolved} گروه درس با شمارهٔ استادی گلستان تفکیک نشد؛ "
+                "دستی تعیین شود."
+            )
 
     # ── درس‌ها ─────────────────────────────────────────────────────────────
     courses: dict[str, Course] = {}
@@ -521,7 +610,10 @@ async def import_workbook(
             continue
         seen.add(key)
         course = courses[parsed.course_code]
-        teacher = teachers.get(parsed.teacher_name) if parsed.teacher_name else None
+        teacher_id = section_teacher.get(key)
+        if teacher_id is None and parsed.teacher_name:
+            unique = by_key.get(name_key(parsed.teacher_name), [])
+            teacher_id = unique[0].id if len(unique) == 1 else None
         room_type = None
         session_rooms = {s.room_type for s in parsed.sessions}
         if len(session_rooms) == 1 and RoomType.NORMAL.value not in session_rooms:
@@ -554,7 +646,7 @@ async def import_workbook(
             Section(
                 project_id=project.id,
                 course_id=course.id,
-                teacher_id=teacher.id if teacher else None,
+                teacher_id=teacher_id,
                 code=parsed.section_code,
                 population=max(1, parsed.registered),
                 meetings_override=parsed.units,
@@ -570,10 +662,10 @@ async def import_workbook(
     for parsed in workbook.sections:
         if not parsed.teacher_name:
             continue
-        teacher = teachers.get(parsed.teacher_name)
+        tid = section_teacher.get(f"{parsed.course_code}_{parsed.section_code}")
         course = courses.get(parsed.course_code)
-        if teacher and course:
-            links.append((teacher.id, course.id))
+        if tid and course:
+            links.append((tid, course.id))
     existing_links = {
         (row.teacher_id, row.course_id)
         for row in (

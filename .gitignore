@@ -29,3 +29,5 @@ __pycache__/
 # سیستم
 .DS_Store
 docvol/
+# گزارش‌های CSV خروجی ایمپورت/گلستان
+/exports/

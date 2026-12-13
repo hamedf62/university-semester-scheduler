@@ -30,9 +30,41 @@ DEFAULT_USERS = [
 ]
 
 
+def _group_codes_from_offerings(path: str) -> dict[str, set[str]] | None:
+    """نقشهٔ «گروه درس → شماره‌های استادی» از XML خام گزارش ۱۲۴۸.
+
+    ستون `C16` در آن گزارش «شمارهٔ استادی- نام» است و `C9` کلید گروه درس.
+    """
+    import re as _re
+    import xml.etree.ElementTree as ET
+    from pathlib import Path
+
+    from app.services.import_offerings import normalise
+
+    source = Path(path)
+    if not source.is_file():
+        return None
+    root = ET.fromstring(source.read_text(encoding="utf-8"))
+    mapping: dict[str, set[str]] = {}
+    for element in root.iter():
+        if element.tag.lower().strip() not in {"row", "p", "n", "r"}:
+            continue
+        group = normalise(element.get("C9", ""))
+        found = _re.match(r"\s*(\d+)\s*-", element.get("C16", "").replace("<BR>", ""))
+        if group and found:
+            mapping.setdefault(group, set()).add(found.group(1))
+    return mapping or None
+
+
 async def run(args: argparse.Namespace) -> None:
     await init_db()
     workbook = parse_workbook(args.path)
+    group_codes = _group_codes_from_offerings(args.offerings_xml) if args.offerings_xml else None
+    if args.offerings_xml:
+        print(
+            f"نقشهٔ گروه→استاد از {args.offerings_xml}: "
+            f"{len(group_codes or {})} گروه درس"
+        )
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as session:
         result = await import_workbook(
@@ -41,6 +73,7 @@ async def run(args: argparse.Namespace) -> None:
             project_name=args.project,
             term_code=args.term,
             replace=not args.no_replace,
+            group_codes=group_codes,
         )
         print(
             f"پروژه «{result.project_name}» (#{result.project_id}) ساخته شد:\n"
@@ -82,6 +115,11 @@ def main() -> None:
     parser.add_argument("--project", default=None)
     parser.add_argument("--no-replace", action="store_true")
     parser.add_argument("--users", action="store_true")
+    parser.add_argument(
+        "--offerings-xml",
+        default=None,
+        help="XML خام گزارش ۱۲۴۸ گلستان؛ برای تفکیک استادان هم‌نام با شمارهٔ استادی",
+    )
     asyncio.run(run(parser.parse_args()))
 
 
