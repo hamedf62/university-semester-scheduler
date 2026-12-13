@@ -20,7 +20,7 @@ config = context.config
 
 # Override sqlalchemy.url with DATABASE_URL environment variable if present
 db_url = os.getenv("DATABASE_URL")
-if db_url:
+if db_url and "connection" not in config.attributes:
     config.set_main_option("sqlalchemy.url", db_url)
 
 if config.config_file_name is not None:
@@ -64,5 +64,7 @@ async def run_migrations_online() -> None:
 
 if context.is_offline_mode():
     run_migrations_offline()
+elif "connection" in config.attributes:
+    do_run_migrations(config.attributes["connection"])
 else:
     asyncio.run(run_migrations_online())

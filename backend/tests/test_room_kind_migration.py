@@ -123,3 +123,55 @@ async def test_upgrade_legacy_rows(migration_db):
     await migrate(command.downgrade, "e71b3c5d90af")
     async with engine.connect() as conn:
         assert await conn.scalar(text("SELECT type FROM classroom WHERE id=12")) == "COMPUTER_SITE"
+
+async def adopt():
+    import sys
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, '-m', 'app.cli.adopt_legacy',
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+    )
+    output, _ = await proc.communicate()
+    return proc.returncode, output.decode()
+
+
+async def test_adopt_unstamped_create_all(migration_db, monkeypatch):
+    from app import db
+    from app.services.legacy_metadata import metadata
+
+    monkeypatch.setattr(db, 'engine', migration_db)
+    async with migration_db.begin() as conn:
+        await conn.run_sync(metadata.create_all)
+        await conn.execute(text("INSERT INTO classroom VALUES (12,'R','R','',NULL,32,'LAB',true)"))
+    with pytest.raises(RuntimeError, match='python -m app.cli.adopt_legacy'):
+        await db.init_db()
+    status, msg = await adopt()
+    assert status == 0, msg
+    async with migration_db.connect() as conn:
+        assert await conn.scalar(text('SELECT version_num FROM alembic_version')) == 'f12a810bc903'
+        assert (await conn.execute(text('SELECT id,type FROM classroom'))).one() == (12, 'lab')
+        assert await conn.scalar(text('SELECT count(*) FROM room_kind')) == 9
+    assert (await adopt())[0] != 0  # never re-stamp an existing migration history
+
+
+@pytest.mark.parametrize('drift', [
+    'DROP TABLE term_course',
+    'DROP INDEX ix_teacher_national_code',
+    'ALTER TABLE project ADD COLUMN policy_json VARCHAR',
+    'CREATE TABLE alembic_version (version_num VARCHAR(32) PRIMARY KEY)',
+])
+async def test_adoption_refuses_drift_without_writes(migration_db, drift):
+    from app.services.legacy_metadata import metadata
+
+    async with migration_db.begin() as conn:
+        await conn.run_sync(metadata.create_all)
+        await conn.execute(text(drift))
+        await conn.execute(text("INSERT INTO classroom VALUES (12,'R','R','',NULL,32,'LAB',true)"))
+    status, msg = await adopt()
+    assert status != 0 and 'adoption refused' in msg, msg
+    async with migration_db.connect() as conn:
+        tables = await conn.run_sync(lambda c: inspect(c).get_table_names())
+        assert 'room_kind' not in tables
+        if 'alembic_version' in tables:
+            assert drift.startswith('CREATE TABLE alembic_version')
+            assert await conn.scalar(text('SELECT count(*) FROM alembic_version')) == 0
+        assert await conn.scalar(text('SELECT type FROM classroom WHERE id=12')) == 'LAB'

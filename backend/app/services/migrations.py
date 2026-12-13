@@ -37,15 +37,20 @@ def require_room_schema(connection) -> None:
     """Refuse legacy/partially migrated databases before create_all adds anything."""
     schema = inspect(connection)
     tables = set(schema.get_table_names())
+    guidance = (
+        'back up and run alembic upgrade head' if 'alembic_version' in tables
+        and connection.scalar(text('SELECT count(*) FROM alembic_version'))
+        else 'back up and run python -m app.cli.adopt_legacy on an offline copy; see deploy/README.md'
+    )
     for table, column in [('classroom', 'type'), ('course', 'required_room_type'),
                           ('section', 'required_room_type'), ('term_course', 'required_room_type')]:
         if table in tables and not any(
             fk['constrained_columns'] == [column] and fk['referred_table'] == 'room_kind'
             and fk['referred_columns'] == ['code'] for fk in schema.get_foreign_keys(table)
         ):
-            raise RuntimeError(f'{table}.{column}: migration required; back up and run alembic upgrade head')
+            raise RuntimeError(f'{table}.{column}: migration required; {guidance}')
     if 'project' in tables and 'policy_json' not in _columns(connection, 'project'):
-        raise RuntimeError('project.policy_json: migration required; back up and run alembic upgrade head')
+        raise RuntimeError(f'project.policy_json: migration required; {guidance}')
 
 
 async def ensure_schema(engine: AsyncEngine) -> None:
