@@ -52,16 +52,18 @@ export function navFor(me: Me): { to: string; label: string }[] {
       { to: "/teachers", label: "اساتید" }
     );
   }
+  if (["education_admin", "scheduler"].includes(role)) links.push({ to: "/rooms", label: "کلاس‌ها و ظرفیت" });
+  if (canChooseOfferings(me)) links.push({ to: "/offerings", label: "دروس قابل ارائه" });
   if (DEPT.includes(role)) {
     links.push({ to: "/projects", label: "ترم‌ها" }, { to: "/teachers", label: "اساتید" });
   }
-  if (canChooseOfferings(me)) links.push({ to: "/offerings", label: "دروس قابل ارائه" });
-  if (["scheduler", ...DEPT].includes(role) || me.teacher_id) {
-    links.push({ to: "/availability", label: me.teacher_id && role === "teacher" ? "برنامهٔ حضور من" : "برنامهٔ حضور اساتید" });
-  }
   if (role === "education_admin") {
-    links.push({ to: "/projects", label: "ترم‌ها" }, { to: "/teachers", label: "اساتید" });
+    links.push({ to: "/teachers", label: "اساتید" }, { to: "/projects", label: "ترم‌ها" });
   }
+  if (canEditContent(me) || me.teacher_id) {
+    links.push({ to: "/availability", label: canEditContent(me) ? "برنامهٔ حضور اساتید" : "برنامهٔ حضور من" });
+  }
+
   links.push({ to: "/schedule", label: "برنامهٔ هفتگی" });
   if (role === "scheduler") links.push({ to: "/admin/users", label: "پنل مدیریت" });
   const seen = new Set<string>();

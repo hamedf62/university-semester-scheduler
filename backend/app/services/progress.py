@@ -136,6 +136,11 @@ async def term_progress(
         .all()
     )
 
+    teaching = set((await session.execute(select(Section.teacher_id).where(
+        Section.project_id == project_id, Section.is_schedulable.is_(True),
+        Section.teacher_id.is_not(None),
+    ))).scalars()) | set(section_counts)
+    teacher_ids &= teaching | {t.id for t in teachers if t.is_active and t.id in in_term}
     rows: list[TeacherProgress] = [
         TeacherProgress(
             id=t.id,
@@ -232,8 +237,8 @@ async def term_progress(
     percent = round(100.0 * done / len(rows), 1) if rows else 0.0
 
     blockers: list[str] = []
-    no_availability = [r for r in rows if not r.has_availability]
-    no_courses = [r for r in rows if r.courses == 0]
+    no_availability = [r for r in rows if r.id in teaching and not r.has_availability]
+    no_courses = [r for r in rows if r.id in teaching and r.courses == 0]
     if no_availability:
         names = "، ".join(r.name for r in no_availability[:4])
         blockers.append(
@@ -252,8 +257,13 @@ async def term_progress(
         blockers.append("هیچ کلاس فعالی برای این ترم تعریف نشده است.")
     elif len(disabled_rooms) >= len(rooms):
         blockers.append("همهٔ کلاس‌ها برای این ترم غیرفعال شده‌اند.")
-    if not sections and not cohort_rows:
-        blockers.append("هنوز هیچ درس یا گروه درسی برای این ترم وارد نشده است.")
+    if not sections:
+        blockers.append("هنوز هیچ درس یا گروه درسی قابل برنامه‌ریزی برای این ترم تولید نشده است.")
+    elif department is None:
+        from app.services.instance_builder import build_instance
+        from app.solver.validate import validate, BLOCKING
+        instance = await build_instance(session, project_id)
+        blockers.extend(problem.message for problem in validate(instance) if problem.severity == BLOCKING)
     if sections_missing_teacher:
         blockers.append(f"{len(sections_missing_teacher)} درس این ترم استاد ندارد.")
     if cohort_missing_teacher:

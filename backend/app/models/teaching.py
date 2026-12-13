@@ -2,7 +2,7 @@ from typing import List, Optional
 
 from sqlmodel import Field, Relationship, SQLModel
 
-from app.models.enums import RoomType, WeekParity
+from app.models.enums import WeekParity
 
 
 class Course(SQLModel, table=True):
@@ -15,7 +15,7 @@ class Course(SQLModel, table=True):
     #: در چرخهٔ دو هفته‌ای).
     units: int = Field(default=3, ge=1, le=6)
     units_practical: int = Field(default=0, ge=0, le=6)
-    required_room_type: RoomType = Field(default=RoomType.NORMAL)
+    required_room_type: str = Field(default="normal", max_length=64, foreign_key="room_kind.code")
     min_population: int = Field(default=5, ge=1)
     max_population: int = Field(default=80, ge=1)
     #: گروه آموزشیِ ارائه‌دهنده (مدیریت، مشاوره، ...). در فایل گلستان ستون
@@ -77,7 +77,7 @@ class Section(SQLModel, table=True):
     code: str = Field(default="01")
     population: int = Field(ge=1)
     meetings_override: Optional[int] = Field(default=None, ge=1, le=6)
-    required_room_type: Optional[RoomType] = Field(default=None)
+    required_room_type: Optional[str] = Field(default=None, max_length=64, foreign_key="room_kind.code")
     week_parity: WeekParity = Field(default=WeekParity.BOTH)
     #: درسی که جلسهٔ هفتگی ندارد (پایان‌نامه، کارآموزی) در برنامه‌ریزی زمان/مکان نمی‌گیرد.
     is_schedulable: bool = Field(default=True)

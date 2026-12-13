@@ -14,3 +14,28 @@ html {
 table {
   font-variant-numeric: tabular-nums;
 }
+
+.login-shell { min-height:100svh; display:grid; place-items:center; padding:clamp(1rem,4vw,3rem); background:#eef3f1; color:#182e28; }
+.login-layout { width:min(100%,58rem); display:grid; grid-template-columns:1.1fr 1fr; overflow:hidden; border-radius:1.25rem; background:white; box-shadow:0 15px 55px #16372b14,0 0 0 1px #1a49331a; }
+.login-intro,.login-form { padding:clamp(1.5rem,4.5vw,3.25rem); }
+.login-intro { background:#123e35; color:#f2faf5; display:flex; flex-direction:column; justify-content:center; gap:.85rem; }
+.login-kicker { color:#abdec7; font-size:.875rem; font-weight:700; }
+.login-intro h1 { font-size:clamp(2rem,4vw,3.25rem); font-weight:700; }
+.login-intro p:not(.login-kicker),.login-help { line-height:1.95; }
+.login-steps { margin-top:1rem; }
+.login-steps div { border-top:1px solid #ffffff39; padding:.7rem 0; display:flex; flex-wrap:wrap; gap:.3rem 1rem; justify-content:space-between; font-size:.85rem; }
+.login-steps dt { color:#b2e0cc; }
+.login-form { display:grid; align-content:center; gap:.55rem; }
+.login-form h2 { font-size:1.55rem; font-weight:700; }
+.login-form h2 + p,.login-help { font-size:.875rem; color:#52645e; }
+.login-form > label,.password-caption { margin-top:.6rem; }
+.login-form .input { width:100%; min-height:46px; font-size:1rem; border:1px solid #96aaa2; border-radius:.5rem; }
+.password-caption { display:flex; align-items:center; justify-content:space-between; }
+.password-caption button { color:#125742; font-size:.8rem; min-height:44px; text-decoration:underline; }
+.login-submit { min-height:46px; margin:.75rem 0; border-radius:.5rem; color:white; background:#175c48; font-weight:700; cursor:pointer; }
+.login-submit:hover { background:#123f33; }
+.login-shell :focus-visible,.workspace-nav :focus-visible { outline:3px solid #2a8c78; outline-offset:2px; }
+.workspace-nav { min-width:0; overflow-x:auto; padding:4px; }
+.workspace-nav a { flex:none; }
+@media(max-width:80rem) { header.navbar:has(.workspace-nav) { flex-wrap:wrap; gap:.25rem; padding:.5rem 1rem; } .workspace-nav { order:5; flex-basis:100%; } }
+@media(max-width:42rem) { .login-layout { grid-template-columns:minmax(0,1fr); max-width:27rem; } .login-steps { display:none; } .login-intro { gap:.25rem; } .login-intro h1 { font-size:1.9rem; } .login-intro p:not(.login-kicker) { font-size:.875rem; } .login-form { padding:1.5rem; } }

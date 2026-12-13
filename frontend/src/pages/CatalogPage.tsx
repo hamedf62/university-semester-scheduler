@@ -39,7 +39,7 @@ const DEGREE_LABELS: Record<string, string> = {
   associate: "کاردانی"
 };
 
-const roomTypes = Object.keys(ROOM_TYPE_LABELS);
+
 const degrees = Object.keys(DEGREE_LABELS);
 const ENUM_LABELS: Record<string, string> = { ...ROOM_TYPE_LABELS, ...DEGREE_LABELS };
 
@@ -50,6 +50,9 @@ function display(column: string, value: unknown): string {
 }
 
 export function CatalogPage() {
+  const kinds = useQuery({queryKey:['room-kinds'],queryFn:api.roomKinds});
+  const roomTypes = (kinds.data ?? []).filter(k => k.is_active).map(k=>k.code);
+  const labels = Object.fromEntries((kinds.data ?? []).map(k=>[k.code,k.label]));
   const me = useMe();
   const editable = canEditContent(me);
   const [tab, setTab] = useState<Tab>("courses");
@@ -162,7 +165,7 @@ export function CatalogPage() {
                         onChange={(e) => setDraft({ ...draft, [field.key]: e.target.value })}>
                   <option value="">—</option>
                   {field.options!.map((option) => (
-                    <option key={option} value={option}>{ENUM_LABELS[option] ?? option}</option>
+                    <option key={option} value={option}>{labels[option] ?? ENUM_LABELS[option] ?? option}</option>
                   ))}
                 </select>
               ) : (
@@ -189,7 +192,7 @@ export function CatalogPage() {
             {(rows.data?.items ?? []).map((row) => (
               <tr key={String(row.id)}>
                 {active.columns.map((column) => (
-                  <td key={column}>{display(column, row[column])}</td>
+                  <td key={column}>{(['type','required_room_type'].includes(column) && labels[String(row[column])]) || display(column, row[column])}</td>
                 ))}
               </tr>
             ))}

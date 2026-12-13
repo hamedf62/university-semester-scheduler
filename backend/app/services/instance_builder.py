@@ -16,6 +16,7 @@ from app.models import (
     TimeSlot,
 )
 from app.models.enums import RoomType
+from app.services.effective_kind import effective_room_kind, offering_kinds
 from app.services.patterns import meeting_weeks
 from app.services.term_data import active_classrooms, group_populations
 from app.solver.instance import Instance, Meeting, Room, Slot
@@ -28,6 +29,7 @@ async def build_instance(session: AsyncSession, project_id: int) -> Instance:
         .all()
     )
     rooms = await active_classrooms(session, project_id)
+    term_kinds = await offering_kinds(session, project_id)
     sections = list(
         (
             await session.execute(
@@ -95,8 +97,9 @@ async def build_instance(session: AsyncSession, project_id: int) -> Instance:
         if course is None:
             continue
         teacher = teachers.get(section.teacher_id) if section.teacher_id else None
-        room_kind = section.required_room_type or course.required_room_type
-        room_kind_value = room_kind.value if isinstance(room_kind, RoomType) else str(room_kind)
+        room_kind = effective_room_kind(
+            section.required_room_type, term_kinds.get(course.id), course.required_room_type
+        )
         group_ids = tuple(link.group_id for link in section.groups)
         group_list = [groups[gid] for gid in group_ids if gid in groups]
         allowed_days = _allowed_days(group_list)
@@ -121,7 +124,7 @@ async def build_instance(session: AsyncSession, project_id: int) -> Instance:
                     section_code=section.code,
                     teacher_id=section.teacher_id,
                     teacher_name=teacher.name if teacher else "",
-                    room_kind=room_kind_value,
+                    room_kind=room_kind,
                     population=section.population,
                     group_ids=group_ids,
                     group_names=tuple(g.name for g in group_list),
@@ -166,11 +169,13 @@ def _allowed_days(group_list) -> set | None:
 
 
 def _allowed_slots(slots, windows, allowed_days):
+    if not windows:
+        return []
     allowed = []
     for slot in slots:
         if allowed_days is not None and slot.day_of_week not in allowed_days:
             continue
-        if windows and not any(
+        if not any(
             w.day_of_week == slot.day_of_week
             and w.start_ordinal <= slot.ordinal <= w.end_ordinal
             for w in windows

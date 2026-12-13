@@ -9,6 +9,7 @@ from app.models import Section, SectionGroup
 from app.models.auth import Role
 from app.schemas.teaching import SectionRead, SectionWrite
 from app.services.auth import require_role
+from app.services.room_kinds import require_assignable_kind
 from app.services.teaching_rules import ensure_capable_teacher
 
 router = APIRouter(prefix="/sections", tags=["Sections"])
@@ -153,6 +154,7 @@ async def create_section(
     project_id: int, payload: SectionWrite, session: AsyncSession = Depends(get_session)
 ):
     teacher_id = await _resolve_teacher(session, project_id, payload)
+    await require_assignable_kind(session, payload.required_room_type)
     section = Section(
         project_id=project_id,
         **payload.model_dump(exclude={"group_ids", "teacher_id"}),
@@ -187,6 +189,7 @@ async def update_section(
     if section is None:
         raise HTTPException(404, "section not found")
     teacher_id = await _resolve_teacher(session, section.project_id, payload)
+    await require_assignable_kind(session, payload.required_room_type, section.required_room_type)
     for field, value in payload.model_dump(exclude={"group_ids", "teacher_id"}).items():
         setattr(section, field, value)
     section.teacher_id = teacher_id

@@ -18,6 +18,7 @@ class Project(SQLModel, table=True):
     term_id: int = Field(foreign_key="term.id", index=True)
     description: str = Field(default="")
     is_active: bool = Field(default=True)
+    policy_json: str = Field(default='{}', exclude=True)
     created_at: datetime = Field(default_factory=utcnow)
 
 

@@ -1,9 +1,10 @@
-import type React from "react";
+import { useState, type ReactElement } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { api } from "./lib/api";
 import { ROLE_LABELS, homeFor, navFor } from "./lib/roles";
 import { LoginPage } from "./pages/LoginPage";
+import { RoomsPage } from "./pages/RoomsPage";
 import { TermsPage } from "./pages/TermsPage";
 import { CatalogPage } from "./pages/CatalogPage";
 import { TeachersPage } from "./pages/TeachersPage";
@@ -30,7 +31,7 @@ export function App() {
 
   const links = navFor(me.data);
   const allowed = new Set(links.map((l) => l.to));
-  const guard = (path: string, element: React.ReactElement) =>
+  const guard = (path: string, element: ReactElement) =>
     allowed.has(path) ? element : <Navigate to={homeFor(me.data)} replace />;
 
   return (
@@ -43,7 +44,7 @@ export function App() {
             <div className="text-[11px] opacity-75">بهینه‌سازی با هدف‌های سلسله‌مراتبی</div>
           </div>
         </div>
-        <nav className="flex gap-1 mr-8">
+        <nav aria-label="بخش‌های سامانه" className="workspace-nav flex gap-1">
           {links.map((link) => (
             <NavLink
               key={link.to}
@@ -88,6 +89,7 @@ export function App() {
       <main className="p-6 max-w-[1500px] mx-auto">
         <Routes>
           <Route path="/" element={<Navigate to={homeFor(me.data)} replace />} />
+          <Route path="/rooms" element={guard("/rooms", <RoomsPage />)} />
           <Route path="/terms" element={guard("/terms", <TermsPage />)} />
           <Route path="/teachers" element={guard("/teachers", <TeachersPage />)} />
           <Route path="/catalog" element={guard("/catalog", <CatalogPage />)} />

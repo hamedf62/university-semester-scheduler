@@ -43,6 +43,7 @@ export function RunPanel({ projectId, onCompleted, disabled, disabledReason }: P
     ? "فقط مدیر برنامه‌ریزی می‌تواند برنامه را اجرا کند؛ نقش شما فقط ورود اطلاعات است."
     : disabledReason;
   const [preset, setPreset] = useState<Preset>(PRESETS[1]);
+  const [levelOrder,setLevelOrder] = useState(LEVEL_ORDER);
   const [runId, setRunId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -55,6 +56,7 @@ export function RunPanel({ projectId, onCompleted, disabled, disabledReason }: P
         total_seconds: preset.totalSeconds
       }),
     onSuccess: (data) => {
+      setLevelOrder(data.enabled_goals ? [...data.enabled_goals, 'assign_rooms'] : LEVEL_ORDER);
       setRunId(data.run_id);
       setError(null);
       setElapsed(0);
@@ -88,7 +90,7 @@ export function RunPanel({ projectId, onCompleted, disabled, disabledReason }: P
   }, [finished, runId, onCompleted]);
 
   const currentLevel = status.data?.level ?? status.data?.stage ?? "";
-  const levelIndex = LEVEL_ORDER.indexOf(currentLevel);
+  const levelIndex = levelOrder.indexOf(currentLevel);
 
   return (
     <div className="card bg-base-100 shadow">
@@ -143,7 +145,7 @@ export function RunPanel({ projectId, onCompleted, disabled, disabledReason }: P
               </span>
             </div>
             <div className="flex flex-wrap gap-1">
-              {LEVEL_ORDER.map((level, index) => {
+              {levelOrder.map((level, index) => {
                 const done = status.data?.status === "completed" || index < levelIndex;
                 const active = index === levelIndex && status.data?.status !== "completed" && status.data?.status !== "failed";
                 return (

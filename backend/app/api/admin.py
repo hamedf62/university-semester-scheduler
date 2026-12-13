@@ -223,11 +223,10 @@ async def list_offerings(
         if programs is not None:
             stmt = stmt.where(CurriculumEntry.program_id.in_(programs or {0}))
     rows = (await session.execute(stmt.order_by(CurriculumEntry.semester_no, Course.code))).all()
-    selected = set(
-        (await session.execute(select(TermCourse.course_id).where(TermCourse.project_id == project_id)))
-        .scalars()
-        .all()
-    )
+    selected = dict((await session.execute(
+        select(TermCourse.course_id, TermCourse.required_room_type)
+        .where(TermCourse.project_id == project_id)
+    )).all())
     return [
         {
             "course_id": course.id,
@@ -240,6 +239,8 @@ async def list_offerings(
             "semester_no": entry.semester_no,
             "is_required": entry.is_required,
             "selected": course.id in selected,
+            "base_room_type": course.required_room_type,
+            "required_room_type": selected.get(course.id),
         }
         for course, entry, program in rows
     ]
@@ -266,17 +267,49 @@ async def set_offerings(
             raise HTTPException(422, "درس انتخاب‌شده پیدا نشد.")
 
     # فقط انتخاب‌های داخل دامنه جایگزین می‌شوند؛ درس‌های سایر رشته‌ها دست‌نخورده می‌ماند.
-    clear = delete(TermCourse).where(TermCourse.project_id == project_id)
+    stmt = select(TermCourse.course_id).where(TermCourse.project_id == project_id)
     if allowed is not None:
-        clear = clear.where(TermCourse.course_id.in_(allowed or {0}))
-    await session.execute(clear)
+        stmt = stmt.where(TermCourse.course_id.in_(allowed))
+    current = set((await session.execute(stmt)).scalars())
+    if current - chosen:
+        await session.execute(delete(TermCourse).where(
+            TermCourse.project_id == project_id, TermCourse.course_id.in_(current - chosen)
+        ))
     now = datetime.now(timezone.utc)
-    for course_id in sorted(chosen):
+    for course_id in sorted(chosen - current):
         session.add(
             TermCourse(project_id=project_id, course_id=course_id, selected_by=user.id, updated_at=now)
         )
     await session.commit()
     return {"ok": True, "count": len(chosen)}
+
+
+class OfferingKindWrite(BaseModel):
+    required_room_type: str | None
+
+
+@router.put("/terms/{project_id}/offerings/{course_id}/room-kind", status_code=204)
+async def set_offering_kind(
+    project_id: int,
+    course_id: int,
+    payload: OfferingKindWrite,
+    user: User = Depends(require_role(*_OFFERING_ROLES)),
+    session: AsyncSession = Depends(get_session),
+):
+    from app.services.room_kinds import require_assignable_kind
+
+    await _term(session, project_id)
+    allowed = await _scope(session, user, None)
+    if allowed is not None and course_id not in allowed:
+        raise HTTPException(403, "این درس در دامنهٔ دسترسی شما نیست.")
+    offering = await session.get(TermCourse, (project_id, course_id))
+    if offering is None:
+        raise HTTPException(404, "درس برای این ترم انتخاب نشده است.")
+    if payload.required_room_type is not None:
+        await require_assignable_kind(session, payload.required_room_type, previous=offering.required_room_type)
+    offering.required_room_type = payload.required_room_type
+    offering.updated_at = datetime.now(timezone.utc)
+    await session.commit()
 
 
 # ── برنامهٔ هفتگی (فقط‌خواندنی، نقش‌محور) ─────────────────────────────────────

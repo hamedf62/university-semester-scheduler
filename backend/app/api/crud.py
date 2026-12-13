@@ -2,12 +2,14 @@ from typing import Any, Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import func, select
 
 from app.db import get_session
 from app.models.auth import Role
 from app.services.auth import require_role
+from app.services.room_kinds import require_assignable_kind
 
 
 def build_crud_router(
@@ -19,6 +21,8 @@ def build_crud_router(
     tag: str,
     search_fields: Sequence[str] = (),
     order_by: Any = None,
+    delete_references: Sequence[Any] = (),
+    kind_field: str | None = None,
     write_roles: tuple[Role, ...] = (Role.SCHEDULER, Role.EDUCATION_ADMIN),
 ) -> APIRouter:
     """CRUD یکنواخت برای موجودیت‌های ساده (بدون منطق دامنه).
@@ -63,6 +67,8 @@ def build_crud_router(
 
     @router.post("", status_code=201, dependencies=[Depends(guard)])
     async def create_item(payload: write_model, session: AsyncSession = Depends(get_session)):  # type: ignore[valid-type]
+        if kind_field:
+            await require_assignable_kind(session, getattr(payload, kind_field))
         row = model(**payload.model_dump())
         session.add(row)
         await session.commit()
@@ -78,6 +84,8 @@ def build_crud_router(
         row = await session.get(model, item_id)
         if row is None:
             raise HTTPException(404, "not found")
+        if kind_field and kind_field in payload.model_fields_set:
+            await require_assignable_kind(session, getattr(payload, kind_field), getattr(row, kind_field))
         for field, value in payload.model_dump(exclude_unset=True).items():
             setattr(row, field, value)
         session.add(row)
@@ -90,7 +98,16 @@ def build_crud_router(
         row = await session.get(model, item_id)
         if row is None:
             raise HTTPException(404, "not found")
+        for reference in delete_references:
+            if await session.scalar(select(reference).where(reference == item_id).limit(1)) is not None:
+                raise HTTPException(409, "کلاس استفاده شده است؛ آن را بایگانی کنید.")
         await session.delete(row)
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError as exc:
+            await session.rollback()
+            if not delete_references:
+                raise
+            raise HTTPException(409, "کلاس استفاده شده است؛ آن را بایگانی کنید.") from exc
 
     return router

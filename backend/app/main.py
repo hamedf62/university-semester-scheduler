@@ -16,6 +16,7 @@ from app.api import (
     org,
     progress,
     projects,
+    room_kinds,
     runs,
     sections,
     teachers,
@@ -73,6 +74,7 @@ for router in (
 for router in (
     catalog.course_router,
     catalog.room_router,
+    room_kinds.router,
     catalog.group_router,
     term.router,
     progress.router,

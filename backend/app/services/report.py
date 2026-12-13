@@ -1,5 +1,7 @@
 """فهرست جامع برنامه‌ها: سراسری، استاد، گروه، کلاس."""
 
+import json
+
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -9,6 +11,7 @@ from app.models import (
     Course,
     Section,
     SectionGroup,
+    SolverRun,
     StudentGroup,
     Teacher,
     TimeSlot,
@@ -20,6 +23,7 @@ DAY_NAMES = ("شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چ�
 
 
 async def build_report(session: AsyncSession, run_id: str) -> dict:
+    run = (await session.execute(select(SolverRun).where(SolverRun.run_id == run_id))).scalar_one_or_none()
     slots = {s.id: s for s in (await session.execute(select(TimeSlot))).scalars().all()}
     rows = (
         (await session.execute(select(Assignment).where(Assignment.run_id == run_id)))
@@ -158,6 +162,9 @@ async def build_report(session: AsyncSession, run_id: str) -> dict:
 
     return {
         "run_id": run_id,
+        "status": run.status if run else None,
+        "policy": json.loads(run.config_json).get('policy') if run else None,
+        "metrics": json.loads(run.metrics_json) if run else {},
         "schedule": schedule,
         "unassigned": unassigned_rows,
         "by_teacher": by_teacher,

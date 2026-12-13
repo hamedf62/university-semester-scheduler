@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
+import { PlanningPolicyPanel } from "../components/PlanningPolicyPanel";
 import { RunPanel } from "../components/RunPanel";
+import { canPlan, useMe } from "../lib/roles";
 import { TimetableGrid } from "../components/TimetableGrid";
 import {
   api, type Goal, type Metrics, type PrecheckItem, type Report, type ScheduleRow, type SectionRow
@@ -29,6 +31,7 @@ const TABS: { key: Tab; label: string }[] = [
 ];
 
 export function ProjectPage() {
+  const planner = canPlan(useMe());
   const { projectId } = useParams();
   const pid = Number(projectId);
   const [tab, setTab] = useState<Tab>("overview");
@@ -65,7 +68,7 @@ export function ProjectPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 text-xs text-base-content/50">
-            <Link to="/projects" className="link link-hover">پروژه‌ها</Link>
+            <Link to="/projects" className="link link-hover">{planner ? "پروژه‌ها" : "ترم‌ها"}</Link>
             <span>/</span>
             <span>{term?.code ?? "—"}</span>
           </div>
@@ -119,12 +122,13 @@ export function ProjectPage() {
             <Kpi label="روزهای حضور استاد" value={metrics ? fa(metrics.teacher_presence_days) : "—"} />
           </div>
 
-          <RunPanel
+          {planner && <PlanningPolicyPanel key={pid} projectId={pid}/>}
+          {planner && <RunPanel
             projectId={pid}
             disabled={blocking.length > 0}
             disabledReason={blocking.length ? `ابتدا ${fa(blocking.length)} مانع پیش‌نیاز را رفع کنید.` : undefined}
             onCompleted={(id) => setRunId(id)}
-          />
+          />}
 
           <div className="grid gap-3 lg:grid-cols-2">
             <div className="card bg-base-100 shadow">
@@ -175,10 +179,9 @@ export function ProjectPage() {
             </div>
           </div>
 
-          {!activeRun && (
+          {latest.isSuccess && !activeRun && (
             <div className="alert alert-info">
-              هنوز برنامه‌ای ساخته نشده است. پریست «متعادل» را انتخاب و «شروع برنامه‌ریزی» را بزنید؛
-              برای ۱۴۰۳ جلسه حدود ۵ دقیقه زمان می‌برد.
+              {planner ? "پس از بررسی پیش‌نیازها، «شروع برنامه‌ریزی» را بزنید." : "هنوز برنامه‌ای برای این ترم تولید نشده است."}
             </div>
           )}
         </div>
@@ -329,9 +332,9 @@ function EmptyState({ hasRun, loading }: { hasRun: boolean; loading: boolean }) 
   return (
     <div className="p-10 text-center space-y-2">
       <p className="text-base-content/70">
-        {hasRun ? "برنامهٔ این اجرا در دسترس نیست." : "برای دیدن برنامه، ابتدا بهینه‌سازی را اجرا کنید."}
+        {hasRun ? "برنامهٔ این اجرا در دسترس نیست." : "هنوز برنامه‌ای برای این ترم تولید نشده است."}
       </p>
-      <p className="text-xs text-base-content/50">تب «نمای کلی» → «شروع برنامه‌ریزی»</p>
+
     </div>
   );
 }

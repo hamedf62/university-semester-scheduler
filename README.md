@@ -23,13 +23,15 @@ pnpm dev                                # http://localhost:5173
 | کاربر | نقش | دسترسی |
 |---|---|---|
 | `scheduler` | مدیر سامانه | همه‌چیز؛ تنها نقش مجاز به اجرای بهینه‌سازی و مدیریت کاربران (`/admin/users`) |
-| `admin` | مدیر آموزش | مشاهدهٔ برنامهٔ هفتگی (فقط‌خواندنی) |
+| `admin` | مدیر آموزش | مدیریت فضاهای آموزشی، ظرفیت و وضعیت کلاس در ترم، مدیریت استادان و مشاهدهٔ برنامه؛ بدون اجازهٔ اجرای حل |
 | `head` | مدیر گروه | انتخاب دروس قابل ارائهٔ ترم و تکمیل حضور اساتید، فقط رشته‌های اختصاص‌یافته |
 | `expert` | کارشناس گروه | همانند مدیر گروه |
 | `teacher` | استاد | ثبت برنامهٔ حضور هفتگی خودش و مشاهدهٔ برنامهٔ خودش |
 
 هر کاربر می‌تواند به یک «استاد» متصل شود (مدیر گروه/کارشناس/مدیر سامانه هم استاد باشند)؛
 در این صورت «برنامهٔ حضور من» برایش باز است. دروس و حضور هر ترم جداگانه ثبت می‌شود.
+
+[راهنمای گردش کار نیمسال، نقش‌ها، شاخص‌های کیفیت و مهاجرت پایگاه داده](docs/semester-workflow.md)
 
 ## معماری
 
@@ -150,35 +152,9 @@ uv run python scripts/scale_bench.py 60 8 3 10
 
 ## استقرار
 
-### ۱) استقرار جاری روی این سرور (بدون داکر، تک‌پروسه)
+نشانی سامانه: **https://scheduler.dataplay.ir/**. فرانت‌اند، API و PostgreSQL در Docker Compose اجرا می‌شوند. nginx میزبان TLS را خاتمه می‌دهد و درخواست‌ها را به فرانت‌اند روی loopback می‌فرستد؛ API و پایگاه داده پورت عمومی ندارند.
 
-سامانه در دسترس است: **https://ipb.dataplay.ir/scheduler/**
-
-- سرویس systemd: `university-scheduler.service` — `uvicorn` روی `172.18.0.1:8021`
-  (فقط دروازهٔ داکر؛ از بیرون مستقیم در دسترس نیست).
-- همان پروسه، فرانت‌اند ساخته‌شده را هم زیر `/scheduler` سرو می‌کند
-  (`SPA_DIR`، catch-all برای مسیرهای SPA).
-- مسیریابی Traefik در فایل `/root/stats_ai/traefik/university-scheduler.yml`:
-  `PathPrefix(/scheduler)` → اپ، و `PathPrefix(/scheduler/api)` با
-  `replacePathRegex` به `/api` برمی‌گردد.
-
-```bash
-# پس از تغییر بک‌اند
-systemctl restart university-scheduler
-systemctl status university-scheduler --no-pager
-
-# پس از تغییر فرانت‌اند (base روی /scheduler/ تنظیم شده است)
-cd frontend && npm run build
-```
-
-### ۲) استقرار با داکر (الگوی اصلی مخزن)
-
-```bash
-cp .env.example .env    # مقادیر را پر کنید
-docker compose up -d --build
-```
-
-مسیرها پشت traefik: `/` فرانت‌اند، `/api` بک‌اند.
+برای نصب، ساخت دوبارهٔ فرانت‌اند و بررسی سلامت، [راهنمای استقرار](deploy/README.md) را دنبال کنید. فایل تنظیمات استقرار مستقل از `.env` گلستان است. در نصب تازه حساب کاربری پیش‌فرض ساخته نمی‌شود.
 
 ## ورود اولیه
 
@@ -223,6 +199,8 @@ sudo bash backend/scripts/golestan_creds.sh   # login + pass + proxy را می�
 ```bash
 cd backend
 
+# تنظیمات از محیط، سپس backend/.env و سپس .env ریشه خوانده می‌شود.
+# GOLESTAN_PROXY خالی یعنی اتصال مستقیم؛ پروکسی محیط استفاده نمی‌شود.
 # ۱) بررسی تنظیمات
 uv run python -m app.cli.golestan_teachers --check
 

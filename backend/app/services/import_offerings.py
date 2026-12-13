@@ -35,6 +35,7 @@ from app.models import (
     UnassignedSession,
 )
 from app.models.enums import RoomType, SemesterType
+from app.services.room_kinds import require_assignable_kind
 from app.services.teacher_identity import split_full_name
 from app.utils.jalali import from_jalali
 
@@ -319,6 +320,10 @@ async def import_workbook(
     replace: bool = True,
 ) -> ImportResult:
     warnings = list(workbook.warnings)
+    # Validate before the first commit (especially before replacing sections).
+    kinds = {meeting.room_type for section in workbook.sections for meeting in section.sessions}
+    for kind in sorted(kinds | {'normal'}):
+        await require_assignable_kind(session, kind)
 
     faculty = (
         await session.execute(select(Faculty).where(Faculty.code == "HUM-YAZD"))
@@ -392,7 +397,7 @@ async def import_workbook(
             building="دانشکده علوم انسانی",
             faculty_id=faculty.id,
             capacity=max(floor, spec["max_population"] + 5),
-            type=RoomType(spec["type"]),
+            type=spec["type"],
             is_active=True,
         )
     existing_rooms = {
@@ -443,7 +448,7 @@ async def import_workbook(
             continue
         room_types = {s.room_type for s in section.sessions}
         course_room = (
-            RoomType(room_types.pop()) if len(room_types) == 1 else RoomType.NORMAL
+            room_types.pop() if len(room_types) == 1 else 'normal'
         )
         courses[section.course_code] = Course(
             code=section.course_code,
@@ -520,7 +525,7 @@ async def import_workbook(
         room_type = None
         session_rooms = {s.room_type for s in parsed.sessions}
         if len(session_rooms) == 1 and RoomType.NORMAL.value not in session_rooms:
-            room_type = RoomType(session_rooms.pop())
+            room_type = session_rooms.pop()
 
         current = ""
         if parsed.sessions:

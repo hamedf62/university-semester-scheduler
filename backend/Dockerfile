@@ -1,24 +1,16 @@
-FROM python:3.11-slim
-
+FROM python:3.12-slim AS build
 WORKDIR /app
-
-# Install uv
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
-
-# Copy dependency files
+RUN pip install --no-cache-dir uv==0.9.28
 COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project --python /usr/local/bin/python
 
-# Install dependencies
-RUN uv sync --frozen --no-install-project
-
-# Copy application code
-COPY . .
-
-# Install the project itself
-RUN uv sync --frozen
-
-# Expose port
+FROM python:3.12-slim
+WORKDIR /app
+ENV PATH="/app/.venv/bin:$PATH" PYTHONPATH=/app PYTHONDONTWRITEBYTECODE=1
+COPY --from=build /app/.venv .venv
+COPY app app
+COPY migrations migrations
+COPY alembic.ini ./
+USER 65534:65534
 EXPOSE 8000
-
-# Run the application
-CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -88,7 +88,7 @@ async def run(args: argparse.Namespace) -> int:
         print(f"نام کاربری: {'تنظیم شده' if settings.login else 'تنظیم نشده'}")
         print(f"رمز: {'تنظیم شده' if settings.password else 'تنظیم نشده'}")
         print(f"کد امنیتی: {'تنظیم شده' if settings.sec else 'تنظیم نشده'}")
-        print(f"پروکسی: {settings.proxy or '—'}")
+        print(f"پروکسی: {'تنظیم شده' if settings.proxy else 'بدون پروکسی'}")
         if not settings.configured:
             print("نتیجه: تنظیمات ناقص است (GOLESTAN_LOGIN/GOLESTAN_PASS).")
             return 2

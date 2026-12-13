@@ -210,6 +210,8 @@ async def generate_sections_endpoint(
     session: AsyncSession = Depends(get_session),
 ):
     """از دروس انتخاب‌شدهٔ هر گروه، بخش‌های درسی می‌سازد."""
+    if user.role != Role.SCHEDULER and (payload.program_id is None or payload.replace):
+        raise HTTPException(403, "تولید گروه‌ها به رشتهٔ کاربر محدود است؛ جایگزینی سراسری فقط برای مدیر سامانه مجاز است.")
     if payload.program_id is not None:
         program = await session.get(Program, payload.program_id)
         if program is None:

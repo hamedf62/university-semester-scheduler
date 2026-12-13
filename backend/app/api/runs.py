@@ -1,8 +1,9 @@
 import asyncio
 import json
 import uuid
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
-from typing import Optional
+
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
@@ -10,15 +11,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import delete, desc, select
 
 from app.db import engine, get_session
-from app.models import Assignment, Section, SolverRun, UnassignedSession
+from app.models import Assignment, Project, SolverRun, UnassignedSession
 from app.models.auth import Role
+from app.schemas.policy import GoalOrder, PlanningPolicy
 from app.services.auth import require_role
 from app.services.instance_builder import build_instance
 from app.solver.goals import goal_value
 from app.solver.metrics import compute_metrics, normalise_goal_values
-from app.solver.rooms import assign_rooms
+from app.solver.rooms import match_rooms
 from app.solver.solve import SolveConfig, solve_lexicographic
-from app.solver.validate import blocking_count, validate
+from app.services.progress import term_progress
+from app.solver.validate import BLOCKING, validate
 
 router = APIRouter(prefix="/runs", tags=["Runs"])
 _progress: dict[str, dict] = {}
@@ -41,26 +44,31 @@ class RunRequest(BaseModel):
     total_seconds: float = 240.0
     workers: int = 0
     random_seed: int = 42
-    #: عبور از دروازهٔ آمادگی داده‌ها (فقط برای آزمایش).
+    # Accepted for legacy clients; never skips readiness or hard checks.
     force: bool = False
-    enabled_goals: list[str] = [
-        "unassigned",
-        "teacher_gap",
-        "noon",
-        "student_days",
-        "slot_preference",
-        "student_gap",
-        "teacher_days",
-    ]
+    enabled_goals: GoalOrder | None = None
 
-    def to_config(self) -> SolveConfig:
+    def to_config(self, policy: PlanningPolicy) -> SolveConfig:
         return SolveConfig(
             seconds_per_level=self.seconds_per_level,
             total_seconds=self.total_seconds,
             workers=self.workers,
             random_seed=self.random_seed,
-            enabled_goals=list(self.enabled_goals),
+            enabled_goals=list(policy.enabled_goals),
         )
+
+
+async def _preflight(session, project_id, policy):
+    readiness = await term_progress(session, project_id)
+    instance = replace(await build_instance(session, project_id),
+                       max_sessions_per_day_per_section=policy.max_sessions_per_day_per_section)
+    problems = [asdict(p) for p in validate(instance) if p.severity == BLOCKING]
+    blockers = list(dict.fromkeys([*readiness['blockers'], *(p['message'] for p in problems)]))
+    detail = None
+    if not readiness['ready'] or problems:
+        detail = {'message': 'داده‌های این ترم کامل نیست و برنامه‌ریزی قابل اعتماد نیست: ' + ' '.join(blockers),
+                  'blockers': blockers, 'problems': problems, 'percent': readiness['percent']}
+    return instance, detail
 
 
 @router.post("", status_code=202, dependencies=[Depends(require_role(Role.SCHEDULER))])
@@ -69,33 +77,27 @@ async def start_run(
     background: BackgroundTasks,
     session: AsyncSession = Depends(get_session),
 ):
-    from app.services.progress import term_progress
-
-    readiness = await term_progress(session, payload.project_id)
-    if not readiness["ready"] and not payload.force:
-        raise HTTPException(
-            409,
-            {
-                "message": (
-                    "داده‌های این ترم کامل نیست و برنامه‌ریزی قابل اعتماد نیست: "
-                    + " ".join(readiness["blockers"])
-                ),
-                "blockers": readiness["blockers"],
-                "percent": readiness["percent"],
-            },
-        )
+    project = await session.get(Project, payload.project_id)
+    if project is None:
+        raise HTTPException(404, 'project not found')
+    policy = PlanningPolicy.model_validate_json(project.policy_json)
+    if payload.enabled_goals is not None:
+        policy = policy.model_copy(update={'enabled_goals': payload.enabled_goals})
+    _, detail = await _preflight(session, project.id, policy)
+    if detail:
+        raise HTTPException(409, detail)
     run_id = str(uuid.uuid4())
     row = SolverRun(
         project_id=payload.project_id,
         run_id=run_id,
         status="queued",
-        config_json=payload.model_dump_json(),
+        config_json=json.dumps({**payload.model_dump(exclude={'enabled_goals', 'force'}), 'policy': policy.model_dump()}),
     )
     session.add(row)
     await session.commit()
     _progress[run_id] = {"status": "queued", "progress": 0.0, "stage": "queued"}
-    background.add_task(_execute_run, run_id, payload)
-    return {"run_id": run_id}
+    background.add_task(_execute_run, run_id)
+    return {"run_id": run_id, "enabled_goals": list(policy.enabled_goals)}
 
 
 @router.get("/{run_id}/status")
@@ -139,7 +141,7 @@ async def run_assignments(run_id: str, session: AsyncSession = Depends(get_sessi
     return await build_report(session, run_id)
 
 
-async def _execute_run(run_id: str, payload: RunRequest) -> None:
+async def _execute_run(run_id: str) -> None:
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as session:
         row = (
@@ -160,12 +162,12 @@ async def _execute_run(run_id: str, payload: RunRequest) -> None:
             }
 
         try:
-            instance = await build_instance(session, payload.project_id)
-            problems = validate(instance)
-            if blocking_count(problems):
-                message = "؛ ".join(
-                    p.message for p in problems if p.severity == "blocking"
-                )[:2000]
+            snapshot = json.loads(row.config_json)
+            policy = PlanningPolicy.model_validate(snapshot['policy'])
+            payload = RunRequest.model_validate(snapshot)
+            instance, detail = await _preflight(session, row.project_id, policy)
+            if detail:
+                message = detail['message'][:2000]
                 _progress[run_id] = {
                     "status": "failed",
                     "progress": 0.0,
@@ -183,10 +185,12 @@ async def _execute_run(run_id: str, payload: RunRequest) -> None:
             await session.commit()
 
             result = await asyncio.to_thread(
-                solve_lexicographic, instance, payload.to_config(), progress
+                solve_lexicographic, instance, payload.to_config(policy), progress
             )
-            progress({"stage": "rooms", "level": "assign_rooms", "level_index": 7, "levels_total": 7})
-            room_assignments = assign_rooms(instance, result.placements)
+            levels = len(policy.enabled_goals)
+            progress({"stage": "rooms", "level": "assign_rooms", "level_index": levels, "levels_total": levels})
+            room_match = await asyncio.to_thread(match_rooms, instance, result.placements, policy.minimize_room_waste)
+            room_assignments = room_match.assignments
             metrics = compute_metrics(instance, result.placements, room_assignments)
 
             await session.execute(delete(Assignment).where(Assignment.run_id == run_id))
@@ -235,7 +239,7 @@ async def _execute_run(run_id: str, payload: RunRequest) -> None:
                 allow_nan=False,
                 ensure_ascii=False,
             )
-            row.metrics_json = json.dumps(metrics.as_dict(), ensure_ascii=False)
+            row.metrics_json = json.dumps({**metrics.as_dict(), 'room_match_status': room_match.status}, ensure_ascii=False)
             session.add(row)
             await session.commit()
             _progress[run_id] = {"status": "completed", "progress": 1.0, "stage": "done"}

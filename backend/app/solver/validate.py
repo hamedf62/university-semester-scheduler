@@ -95,6 +95,11 @@ def validate(instance: Instance) -> list[Problem]:
                 f"«{label}» با جمعیت {meeting.population} کلاس مناسب (نوع {meeting.room_kind}) ندارد.",
                 meeting.section_id,
             )
+        elif meeting.allowed_slots and not any(
+            slot not in room.unavailable_slots for room in capacity_ok for slot in meeting.allowed_slots
+        ):
+            add(BLOCKING, 'no_available_room_slot',
+                f'«{label}» در بازه‌های مجاز هیچ کلاس مناسبی باز ندارد.', meeting.section_id)
 
     per_section: dict[int, list[int]] = {}
     days_by_section: dict[int, set] = {}

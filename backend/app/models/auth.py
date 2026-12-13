@@ -57,6 +57,7 @@ class TermCourse(SQLModel, table=True):
 
     project_id: int = Field(foreign_key="project.id", primary_key=True)
     course_id: int = Field(foreign_key="course.id", primary_key=True, index=True)
+    required_room_type: Optional[str] = Field(default=None, foreign_key="room_kind.code", max_length=64)
     selected_by: Optional[int] = Field(default=None, foreign_key="app_user.id")
     updated_at: datetime = Field(default_factory=utcnow)
 

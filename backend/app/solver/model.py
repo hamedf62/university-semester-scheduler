@@ -123,13 +123,14 @@ def build_model(instance: Instance) -> ModelBundle:
 
     # 5) سقف جلسات هفتگی استاد
     for teacher_id, limit in instance.teacher_max_sessions.items():
-        terms = [
-            x[(meeting.key, slot_id)]
-            for meeting in instance.meetings_by_teacher.get(teacher_id, ())
-            for slot_id in meeting.allowed_slots
-            if (meeting.key, slot_id) in x
-        ]
-        if terms:
-            model.Add(sum(terms) <= limit)
+        for week in instance.weeks:
+            terms = [
+                x[(meeting.key, slot_id)]
+                for meeting in instance.meetings_by_teacher.get(teacher_id, ())
+                if week in meeting.weeks
+                for slot_id in meeting.allowed_slots
+            ]
+            if terms:
+                model.Add(sum(terms) <= limit)
 
     return ModelBundle(model=model, x=x, unassigned=unassigned)

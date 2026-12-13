@@ -1,6 +1,6 @@
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.schemas.common import ORMModel
 
@@ -21,7 +21,7 @@ class ClassroomWrite(BaseModel):
     code: str
     building: str = ""
     faculty_id: Optional[int] = None
-    capacity: int
+    capacity: int = Field(ge=1)
     type: str = "normal"
     is_active: bool = True
 

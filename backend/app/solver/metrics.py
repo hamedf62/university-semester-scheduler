@@ -13,6 +13,8 @@ class Metrics:
     student_presence_days: int = 0
     student_gap_units: int = 0
     room_waste_seats: int = 0
+    allocated_seat_weeks: int = 0
+    used_seat_weeks: int = 0
     weeks: int = 1
     sessions_by_ordinal: dict = field(default_factory=dict)
     per_teacher: dict = field(default_factory=dict)
@@ -28,6 +30,11 @@ class Metrics:
             "student_presence_days": self.student_presence_days,
             "student_gap_hours": round(self.student_gap_units / 2, 2),
             "room_waste_seats": self.room_waste_seats,
+            "used_seat_weeks": self.used_seat_weeks,
+            "allocated_seat_weeks": self.allocated_seat_weeks,
+            "empty_seat_weeks": self.allocated_seat_weeks - self.used_seat_weeks,
+            "room_fill_pct": (round(100 * self.used_seat_weeks / self.allocated_seat_weeks, 2)
+                              if self.allocated_seat_weeks else None),
             "weeks": self.weeks,
             "sessions_by_ordinal": self.sessions_by_ordinal,
         }
@@ -116,4 +123,6 @@ def compute_metrics(instance, placements, room_assignments=None):
         if meeting is None or room is None:
             continue
         metrics.room_waste_seats += max(0, room.capacity - meeting.population)
+        metrics.allocated_seat_weeks += len(meeting.weeks) * room.capacity
+        metrics.used_seat_weeks += len(meeting.weeks) * meeting.population
     return metrics

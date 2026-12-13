@@ -25,6 +25,19 @@ def _term_and_project(client, code="1404-1"):
     return term.json()["id"], project.json()["id"]
 
 
+def test_declared_windows_only():
+    from types import SimpleNamespace as N
+    from app.services.instance_builder import _allowed_slots
+
+    slots = [N(id=1, day_of_week=0, ordinal=3), N(id=2, day_of_week=4, ordinal=1),
+             N(id=3, day_of_week=4, ordinal=2)]
+    windows = [N(day_of_week=0, start_ordinal=3, end_ordinal=3),
+               N(day_of_week=4, start_ordinal=1, end_ordinal=1)]
+    assert _allowed_slots(slots, [], None) == []
+    assert _allowed_slots(slots, windows, None) == [1, 2]
+    assert _allowed_slots(slots, windows, {4}) == [2]
+
+
 def _base(client):
     """دانشکده، رشته، گروه، استاد، درس و کلاس نمونه."""
     faculty = client.post("/api/faculties", json={"name": "علوم انسانی", "code": "HUM"}).json()
@@ -69,17 +82,56 @@ def _base(client):
     }
 
 
+async def test_roster_readiness(scheduler_client, session):
+    from app.models import CohortCourse, ProjectTeacher, Section, Teacher, TeacherCourse, TimeSlot
+
+    client = scheduler_client
+    _, a = _term_and_project(client, 'A')
+    _, b = _term_and_project(client, 'B')
+    data = _base(client)
+    tid, cid = data['teacher']['id'], data['course']['id']
+    invited = Teacher(name='Invited', code='i')
+    stranger = Teacher(name='Stranger', code='s')
+    session.add_all([invited, stranger])
+    await session.flush()
+    session.add_all([ProjectTeacher(project_id=a, teacher_id=invited.id),
+                     ProjectTeacher(project_id=b, teacher_id=stranger.id),
+                     CohortCourse(project_id=a, group_id=data['group']['id'], teacher_id=tid,
+                                  course_id=cid, population=20),
+                     TeacherCourse(project_id=a, teacher_id=tid, course_id=cid),
+                     TimeSlot(day_of_week=0, ordinal=0, start_time='08:00', end_time='10:00')])
+    await session.commit()
+    progress = f'/api/progress/{a}'
+    report = client.get(progress).json()
+    assert {r['id'] for r in report['teachers']} == {tid, invited.id}
+    assert client.get(f'/api/projects/{a}/readiness').json()['teachers'] == 2
+    windows = [{'day_of_week': 0, 'start_ordinal': 0, 'end_ordinal': 0}]
+    assert client.put(f'/api/teachers/{tid}/availability?project_id={a}', json=windows).status_code == 204
+    assert not client.get(progress).json()['ready']  # demand but no schedulable sections
+    section = Section(project_id=a, course_id=cid, teacher_id=tid, population=20)
+    session.add(section)
+    await session.commit()
+    report = client.get(progress).json()
+    assert report['percent'] == 50
+    assert report['ready'], report['blockers']
+    section.population = 51
+    await session.commit()
+    assert not client.get(progress).json()['ready']
+
+
 def test_progress_is_blocked_until_teachers_declare_data(scheduler_client):
     client = scheduler_client
     _, project_id = _term_and_project(client)
-    _base(client)
+    data = _base(client)
+    assert client.post(f'/api/projects/{project_id}/teachers', json={
+        'teacher_ids': [data['teacher']['id']]}).status_code == 201
 
     report = client.get(f"/api/progress/{project_id}").json()
     assert report["percent"] == 0.0
     assert report["ready"] is False
     assert report["totals"]["teachers"] == 1
-    assert any("برنامهٔ حضور" in item for item in report["blockers"])
-    assert any("دروس ترم" in item for item in report["blockers"])
+    assert "برنامهٔ حضور ثبت نشده" in report['teachers'][0]['issues']
+    assert "درسی اعلام نشده" in report['teachers'][0]['issues']
 
     client.put(
         f"/api/teachers/{report['teachers'][0]['id']}/availability?project_id={project_id}",
@@ -103,6 +155,33 @@ def test_progress_is_blocked_until_teachers_declare_data(scheduler_client):
     assert any("هیچ درس یا گروه درسی" in item for item in report["blockers"])
 
 
+def test_education_creates_valid_room(education_client):
+    body = {"code": "E-10", "name": "آموزشی ۱۰", "capacity": 30, "type": "normal"}
+    assert education_client.post("/api/classrooms", json=body).status_code == 201
+    assert education_client.post("/api/classrooms", json={**body, "code": "BAD", "capacity": 0}).status_code == 422
+
+
+def test_referenced_room_cannot_be_deleted(scheduler_client):
+    client = scheduler_client
+    _, project = _term_and_project(client)
+    room = client.post("/api/classrooms", json={"code": "A", "name": "A", "capacity": 10}).json()
+    url = f"/api/terms/{project}/rooms"
+    assert client.put(f"{url}/{room['id']}", json={"is_active": False}).status_code == 204
+    assert client.delete(f"/api/classrooms/{room['id']}").status_code == 409
+    assert client.get(url).json()[0]["in_term_active"] is False
+
+
+@pytest.mark.parametrize("role,status", [(Role.DEPARTMENT_HEAD, 403), (Role.DEPARTMENT_EXPERT, 403),
+                                         (Role.SCHEDULER, 204), (Role.EDUCATION_ADMIN, 204)])
+async def test_term_room_authority(scheduler_client, session, role, status):
+    from tests.conftest import login_as
+    client = scheduler_client
+    _, project = _term_and_project(client)
+    room = client.post("/api/classrooms", json={"code": "A", "name": "A", "capacity": 10}).json()
+    await login_as(client, session, "tester", role)
+    assert client.put(f"/api/terms/{project}/rooms/{room['id']}", json={"is_active": False}).status_code == status
+
+
 def test_room_can_be_disabled_only_for_one_term(scheduler_client):
     client = scheduler_client
     _, first = _term_and_project(client, "1404-1")
@@ -123,6 +202,19 @@ def test_room_can_be_disabled_only_for_one_term(scheduler_client):
     other = client.get(f"/api/terms/{second}/rooms").json()[0]
     assert other["in_term_active"] is True
     assert other["is_active"] is True
+
+
+async def test_global_archive_wins_over_active_term_state(scheduler_client, session):
+    from app.services.term_data import active_classrooms
+
+    client = scheduler_client
+    _, project = _term_and_project(client)
+    body = {'code': 'A', 'name': 'A', 'capacity': 10}
+    room = client.post('/api/classrooms', json=body).json()
+    assert client.put(f"/api/terms/{project}/rooms/{room['id']}", json={'is_active': True}).status_code == 204
+    assert client.put(f"/api/classrooms/{room['id']}", json={**body, 'is_active': False}).status_code == 200
+    assert await active_classrooms(session, project) == []
+    assert client.get(f"/api/terms/{project}/rooms").json()[0]['in_term_active'] is False
 
 
 def test_group_population_is_per_term(scheduler_client):
@@ -206,6 +298,8 @@ async def test_expert_progress_is_limited_to_own_department(client, session):
         },
     )
     assert other.status_code == 201, other.text
+    assert client.post(f'/api/projects/{project_id}/teachers', json={
+        'teacher_ids': [data['teacher']['id'], other.json()['id']]}).status_code == 201
 
     session.add(
         User(

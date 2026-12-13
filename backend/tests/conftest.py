@@ -11,6 +11,7 @@ from app.db import get_session
 from app.main import app
 from app.models.auth import Role, User
 from app.services.auth import hash_password
+from app.services.room_kinds import seed_room_kinds
 
 
 @pytest.fixture
@@ -18,6 +19,7 @@ async def session(tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/test.db")
     async with engine.begin() as connection:
         await connection.run_sync(SQLModel.metadata.create_all)
+        await seed_room_kinds(connection)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as db_session:
         yield db_session
