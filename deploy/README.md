@@ -83,4 +83,13 @@ sh deploy/rebuild-frontend.sh
 new ps
 ```
 
-The backend runs `alembic upgrade head` before accepting traffic. Only a fresh installation is expected to have no application accounts; provision accounts separately. Host nginx should forward the entire domain (including `/api`) to `http://127.0.0.1:18640`. TLS and Cloudflare origin certificates are managed outside this stack. For subsequent frontend-only changes use `sh deploy/rebuild-frontend.sh`.
+The backend runs `alembic upgrade head` before accepting traffic. A fresh installation has no accounts, and creating users through the API requires an existing administrator, so create the first super-admin from the image:
+
+```sh
+docker compose run --rm -e ADMIN_PASSWORD='choose-a-strong-password' backend \
+  python -m app.cli.create_admin
+```
+
+`ADMIN_USERNAME` (default `admin`) and `ADMIN_DISPLAY_NAME` are optional. The command refuses to overwrite an existing username and the new account must change its password on first login. Do not pass the password as a command-line argument; the `-e` form keeps it out of the image and the Compose file.
+
+Host nginx should forward the entire domain (including `/api`) to `http://127.0.0.1:18640`. TLS and Cloudflare origin certificates are managed outside this stack. For subsequent frontend-only changes use `sh deploy/rebuild-frontend.sh`.

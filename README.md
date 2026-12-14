@@ -18,6 +18,18 @@ pnpm install
 pnpm dev                                # http://localhost:5173
 ```
 
+### اجرا با Docker
+
+```bash
+export ENV_FILE=~/.config/semester-scheduler/runtime.env
+python3 deploy/init-runtime.py          # یک‌بار؛ فایل محیط ۰۶۰۰ خارج از مخزن
+docker compose --env-file "$ENV_FILE" up -d --build --wait
+# http://127.0.0.1:18640
+```
+
+پشته سه سرویس دارد (PostgreSQL، API، nginx) و هر سه healthcheck دارند.
+راهنمای کامل، مهاجرت نصب‌های قبلی و TLS در [deploy/README.md](deploy/README.md) است.
+
 کاربران نمونه (رمز همه: `pass1234`):
 
 | کاربر | نقش | دسترسی |
@@ -158,8 +170,25 @@ uv run python scripts/scale_bench.py 60 8 3 10
 
 ## ورود اولیه
 
-بعد از ایمپورت، سه کاربر ساخته می‌شود (`admin`, `expert`, `education`).
-برای تنظیم/بازنشانی گذرواژه در محیط استقرار:
+نصب تازه هیچ حسابی ندارد و ساخت کاربر از API خودش نیازمند ورود مدیر است.
+نخستین «مدیر سامانه» را از داخل ایمیج بسازید؛ رمز فقط از محیط خوانده می‌شود
+تا در تاریخچهٔ شل یا فایل Compose نماند:
+
+```bash
+export ENV_FILE=~/.config/semester-scheduler/runtime.env
+docker compose --env-file "$ENV_FILE" run --rm -e ADMIN_PASSWORD='...' backend \
+  python -m app.cli.create_admin
+```
+
+حساب ساخته‌شده در نخستین ورود باید رمز را عوض کند. اگر رمز کاربری گم شد:
+
+```bash
+docker compose --env-file "$ENV_FILE" run --rm -e PASSWORD='...' backend \
+  python -m app.cli.set_password --username admin
+```
+
+هنگام ایمپورت یک پایگاه‌دادهٔ قدیمی، کاربران موجود (`admin`, `expert`,
+`education`) دست‌نخورده می‌مانند؛ برای بازنشانی گروهی رمزشان روی چک‌اوت محلی:
 
 ```bash
 cd backend
