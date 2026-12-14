@@ -76,6 +76,14 @@ def validate(instance: Instance) -> list[Problem]:
                     f"«{label}» استادش در این ترم ساعت حضور ندارد؛ پیش از برنامه‌ریزی ساعت‌های او را وارد کنید.",
                     meeting.section_id,
                 )
+            if meeting.teacher_inactive:
+                add(
+                    WARNING,
+                    "teacher_inactive",
+                    f"«{label}» استادش در سامانه غیرفعال است (در آخرین دریافت گلستان نیامده)؛ "
+                    "اگر هنوز تدریس می‌کند او را در صفحهٔ اساتید فعال کنید.",
+                    meeting.section_id,
+                )
         if not meeting.group_ids:
             add(
                 WARNING,

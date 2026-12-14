@@ -1,4 +1,5 @@
 import asyncio
+import secrets
 from datetime import UTC, datetime
 from typing import Optional
 
@@ -11,11 +12,14 @@ from sqlmodel import delete, select
 from app.db import engine as session_engine
 from app.db import get_session
 from app.models import (
+    Classroom,
+    Course,
     Project,
     ProjectTeacher,
     Teacher,
     TeacherAvailability,
     TeacherCourse,
+    Term,
 )
 from app.models.auth import CohortCourse, Role, User
 from app.models.teaching import Section
@@ -26,10 +30,12 @@ from app.services.golestan import (
     GolestanError,
     GolestanSettings,
     apply_plan,
+    fetch_offerings,
     fetch_teachers,
     mask_proxy,
     plan_sync,
 )
+from app.services.golestan_catalog import apply_catalog, plan_catalog
 from app.services.teacher_accounts import provision_teacher_accounts
 from app.services.teacher_identity import (
     is_temporary_code,
@@ -44,8 +50,6 @@ router = APIRouter(prefix="/teachers", tags=["Teachers"])
 _MANAGERS = (Role.SCHEDULER, Role.DEPARTMENT_HEAD, Role.DEPARTMENT_EXPERT)
 manager = require_role(*_MANAGERS)
 destructor = require_role(Role.SCHEDULER)
-#: به‌روزرسانی فهرست اساتید از گلستان: مدیر سامانه (ارشد) و مدیر آموزش.
-syncer = require_role(Role.SCHEDULER, Role.EDUCATION_ADMIN)
 #: فهرست اساتید حاوی کد ملی (= رمز پیش‌فرض) است؛ نقش «استاد» نباید آن را ببیند.
 viewer = require_role(*_MANAGERS, Role.EDUCATION_ADMIN)
 
@@ -87,6 +91,19 @@ async def _ensure_unique(
             raise HTTPException(
                 409, f"کد ملی «{national_code}» قبلاً برای «{row[1]}» ثبت شده است."
             )
+
+
+def _profile_fields(payload: TeacherWrite) -> dict[str, str | None]:
+    """اطلاعات تکمیلی گلستان؛ رشتهٔ خالی به None تبدیل می‌شود.
+
+    این چهار فیلد اختیاری‌اند و فرم دستی هم می‌تواند پرش کند. گلستان هنگام
+    هم‌گام‌سازی فقط مقدار غیرخالی را می‌نویسد تا دادهٔ دستی پاک نشود.
+    """
+    result: dict[str, str | None] = {}
+    for field in ("rank", "employment", "email", "mobile"):
+        value = getattr(payload, field)
+        result[field] = normalise(value, digits=False) or None if value is not None else None
+    return result
 
 
 def _scope_payload(user: User, identity: dict, faculty_id: int | None) -> int | None:
@@ -235,6 +252,7 @@ async def create_teacher(
         **identity,
         faculty_id=_scope_payload(user, identity, payload.faculty_id),
         department=normalise(payload.department or "", digits=False),
+        **_profile_fields(payload),
         max_sessions_per_week=payload.max_sessions_per_week,
         is_active=payload.is_active,
     )
@@ -267,6 +285,10 @@ async def update_teacher(
     # None یعنی «دست نزن»؛ فرم‌های قدیمی که این فیلد را نمی‌فرستند داده را پاک نکنند.
     if payload.department is not None:
         teacher.department = normalise(payload.department, digits=False)
+    for field, value in _profile_fields(payload).items():
+        # None یعنی «دست نزن»؛ فرم‌های قدیمی این چهار فیلد را نمی‌فرستند.
+        if value is not None:
+            setattr(teacher, field, value)
     teacher.max_sessions_per_week = payload.max_sessions_per_week
     teacher.is_active = payload.is_active
     session.add(teacher)
@@ -449,6 +471,13 @@ async def parse_and_store_availability(
 
 
 # ── همگام‌سازی فهرست اساتید با وب‌سرویس گلستان (گزارش ۱۱۳۱) ──────────────────
+#
+# این بخش فقط برای «مدیر سامانه» است: دریافت انبوهِ اساتید/کاتالوگ، نوشتن در
+# پایگاه‌داده و غیرفعال‌کردن غایبان یک عملیات تعریفِ ترم جدید است و نباید در
+# اختیار نقش‌های دیگر باشد.
+
+#: هر مسیرِ همگام‌سازی گلستان فقط با این نقش باز می‌شود.
+syncer = require_role(Role.SCHEDULER)
 
 
 class GolestanStatus(BaseModel):
@@ -461,47 +490,114 @@ class GolestanStatus(BaseModel):
 
 
 class GolestanSyncRequest(BaseModel):
-    """اگر `apply` نباشد فقط پیش‌نمایش است و هیچ چیز نوشته نمی‌شود."""
+    """اگر `apply` نباشد فقط پیش‌نمایش است و هیچ چیز نوشته نمی‌شود.
+
+    `catalog=True` گزارش ۱۲۴۸ را هم می‌خواند و دروس/کلاس‌ها را هم‌گام می‌کند.
+    """
 
     apply: bool = False
+    catalog: bool = False
+    term: str | None = None
     faculty: str | None = None
     department: str | None = None
     background: bool = False
 
 
-#: وضعیت کار پس‌زمینهٔ همگام‌سازی، به ازای هر کاربر وب‌سرویس. فرایند تک‌کاره
-#: است، پس یک نگاشت ساده برای تکرارِ هم‌زمان و نظارت کافی است.
-GOLESTAN_JOBS: dict[str, dict] = {}
-
-
 class GolestanSyncResponse(BaseModel):
-    mode: str
+    """پاسخ یک اجرای همگام‌سازی؛ در حالت پس‌زمینه همان شکل وضعیت کار را دارد."""
+
+    job_id: str | None = None
+    status: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    stage: str = ""
+    progress: float = 0.0
+    requested_by: str = ""
+    mode: str = "preview"
+    catalog: bool = False
     fetched: int = 0
     plan: dict | None = None
     result: dict | None = None
     accounts: dict | None = None
+    catalog_plan: dict | None = None
+    catalog_result: dict | None = None
     conflicts: list[str] = []
     skipped: list[str] = []
+    message: str = ""
 
 
-class GolestanJobState(BaseModel):
+class GolestanJobState(GolestanSyncResponse):
     """وضعیت کار پس‌زمینهٔ همگام‌سازی (برای نظارت در رابط کاربری)."""
 
+    job_id: str
     status: str
     started_at: datetime
-    finished_at: datetime | None = None
-    message: str = ""
-    mode: str = "preview"
-    fetched: int = 0
-    plan: dict | None = None
-    result: dict | None = None
-    accounts: dict | None = None
-    conflicts: list[str] = []
-    skipped: list[str] = []
+
+
+class SyncJobStore:
+    """کارهای همگام‌سازی در حافظه، با شناسهٔ یکتا برای هر اجرا.
+
+    پیش‌تر کلید، نام کاربری گلستان بود؛ دو مدیر سامانه با هم یک کلید داشتند و
+    کارِ دومی کار اولی را بازنویسی می‌کرد. این‌جا هر اجرا شناسهٔ خودش را دارد و
+    فقط تعداد محدودی کار (پیرترین‌ها) نگه داشته می‌شود تا حافظه رشد نکند.
+
+    کارها درون‌فرایندی‌اند؛ استقرار فعلی یک worker دارد. اگر روزی چند worker
+    شد، این کلاس باید به جدول/Redis منتقل شود.
+    """
+
+    def __init__(self, limit: int = 20):
+        self._jobs: dict[str, dict] = {}
+        self._limit = limit
+
+    def create(self, **fields) -> dict:
+        job_id = secrets.token_hex(8)
+        state = {
+            "job_id": job_id,
+            "status": "queued",
+            "started_at": datetime.now(UTC),
+            "finished_at": None,
+            "message": "",
+            "stage": "",
+            "progress": 0.0,
+            "fetched": 0,
+            "plan": None,
+            "result": None,
+            "accounts": None,
+            "catalog_plan": None,
+            "catalog_result": None,
+            "conflicts": [],
+            "skipped": [],
+            **fields,
+        }
+        self._jobs[job_id] = state
+        # فقط کارهای پایان‌یافتهٔ قدیمی حذف می‌شوند؛ کار در حال اجرا هرگز.
+        while len(self._jobs) > self._limit:
+            oldest_id = next(iter(self._jobs))
+            if self._jobs[oldest_id]["status"] in {"queued", "running"}:
+                break
+            del self._jobs[oldest_id]
+        return state
+
+    def get(self, job_id: str) -> dict | None:
+        return self._jobs.get(job_id)
+
+    def latest(self) -> dict | None:
+        return next(reversed(self._jobs.values()), None) if self._jobs else None
+
+    def update(self, job_id: str, **fields) -> None:
+        state = self._jobs.get(job_id)
+        if state is not None:
+            state.update(fields)
+
+
+GOLESTAN_JOBS = SyncJobStore()
 
 
 @router.get("/golestan/status", response_model=GolestanStatus)
-async def golestan_status(session: AsyncSession = Depends(get_session)):
+async def golestan_status(
+    _: User = Depends(syncer),
+    session: AsyncSession = Depends(get_session),
+):
     """آیا اتصال گلستان تنظیم شده است؟ (پیش‌نیاز دکمهٔ دریافت اساتید)"""
     settings = GolestanSettings.from_env()
     total = (await session.execute(select(func.count()).select_from(Teacher))).scalar_one()
@@ -521,25 +617,7 @@ async def golestan_status(session: AsyncSession = Depends(get_session)):
     )
 
 
-@router.post(
-    "/golestan/sync",
-    response_model=GolestanSyncResponse | GolestanJobState,
-    responses={400: {"description": "خطای گلستان"}},
-)
-async def golestan_sync(
-    payload: GolestanSyncRequest,
-    user: User = Depends(syncer),
-    session: AsyncSession = Depends(get_session),
-):
-    """فهرست کامل اساتید را از گلستان می‌خواند و (با apply) در پایگاه‌داده می‌نویسد.
-
-    بدون `apply` فقط تفاوت‌ها گزارش می‌شوند؛ رکوردی حذف نمی‌شود و
-    `max_sessions_per_week`/`is_active` هم تغییر نمی‌کنند.
-
-    `background=True` برای گزارش ۱۱۳۱ کامل است: تولید پاسخ چند دقیقه طول
-    می‌کشد و پروکسی/مرورگر پیش از آن قطع می‌شود. در این حالت کار در پس‌زمینه
-    اجرا و پیشرفتش از `GET /golestan/sync` خوانده می‌شود.
-    """
+def _require_configured() -> GolestanSettings:
     settings = GolestanSettings.from_env()
     if not settings.configured:
         raise HTTPException(
@@ -548,97 +626,195 @@ async def golestan_sync(
             "GOLESTAN_PASS را در فایل محیط سرویس (runtime.env) بگذارید و سرویس را "
             "دوباره اجرا کنید.",
         )
-
-    if payload.background:
-        state = GOLESTAN_JOBS.get(settings.login or "-")
-        if state and state["status"] == "running":
-            return _job_response(state)
-        state = {
-            "status": "queued",
-            "started_at": datetime.now(UTC),
-            "finished_at": None,
-            "message": "",
-            "mode": "apply" if payload.apply else "preview",
-            "fetched": 0,
-            "plan": None,
-            "result": None,
-            "accounts": None,
-            "conflicts": [],
-            "skipped": [],
-        }
-        GOLESTAN_JOBS[settings.login or "-"] = state
-        asyncio.create_task(_run_sync_job(settings, payload))
-        return _job_response(state)
-
-    return await _sync_now(settings, payload, session)
+    return settings
 
 
-def _job_response(state: dict) -> dict:
-    return dict(state)
+@router.post(
+    "/golestan/sync",
+    response_model=GolestanSyncResponse,
+    responses={400: {"description": "خطای گلستان"}},
+)
+async def golestan_sync(
+    payload: GolestanSyncRequest,
+    user: User = Depends(syncer),
+    session: AsyncSession = Depends(get_session),
+):
+    """فهرست اساتید (و در صورت درخواست، کاتالوگ) را از گلستان می‌خواند.
+
+    بدون `apply` فقط تفاوت‌ها گزارش می‌شوند؛ هیچ رکوردی حذف نمی‌شود.
+    با `apply`، اساتیدِ غایب از دریافتِ کامل غیرفعال (نه حذف) می‌شوند.
+    `max_sessions_per_week` هرگز از گلستان بازنویسی نمی‌شود.
+
+    `background=True` برای گزارش ۱۱۳۱ کامل است: تولید پاسخ چند دقیقه طول
+    می‌کشد و پروکسی/مرورگر پیش از آن قطع می‌شود. در این حالت کار در پس‌زمینه
+    اجرا و پیشرفتش از `GET /golestan/sync/{job_id}` خوانده می‌شود.
+    """
+    settings = _require_configured()
+
+    if not payload.background:
+        return await _sync_now(settings, payload, session=session)
+
+    state = GOLESTAN_JOBS.create(
+        mode="apply" if payload.apply else "preview",
+        catalog=payload.catalog,
+        requested_by=user.username,
+    )
+    asyncio.create_task(_run_sync_job(state["job_id"], settings, payload))
+    return state
 
 
-async def _run_sync_job(settings: GolestanSettings, payload: GolestanSyncRequest) -> None:
+@router.get("/golestan/sync", response_model=GolestanJobState | None)
+async def golestan_sync_latest(_: User = Depends(syncer)):
+    """آخرین کار همگام‌سازی (برای بازیابی صفحه پس از بارگذاری دوباره)."""
+    return GOLESTAN_JOBS.latest()
+
+
+@router.get("/golestan/sync/{job_id}", response_model=GolestanJobState)
+async def golestan_sync_status(job_id: str, _: User = Depends(syncer)):
+    """وضعیت یک کار همگام‌سازی مشخص."""
+    state = GOLESTAN_JOBS.get(job_id)
+    if state is None:
+        raise HTTPException(404, "کار همگام‌سازی پیدا نشد یا از حافظه پاک شده است.")
+    return state
+
+
+async def _run_sync_job(
+    job_id: str, settings: GolestanSettings, payload: GolestanSyncRequest
+) -> None:
     """کار پس‌زمینه: نشست اختصاصی خودش را می‌سازد؛ نشست درخواست بسته شده است."""
-    state = GOLESTAN_JOBS[settings.login or "-"]
     factory = async_sessionmaker(session_engine, expire_on_commit=False)
+    GOLESTAN_JOBS.update(
+        job_id,
+        status="running",
+        stage="teachers",
+        message="در حال دریافت فهرست اساتید از گلستان…",
+    )
     try:
-        state["status"] = "running"
-        state["message"] = "در حال دریافت فهرست اساتید از گلستان…"
         async with factory() as session:
-            response = await _sync_now(settings, payload, session)
-        state.update(
+            response = await _sync_now(
+                settings,
+                payload,
+                session=session,
+                progress=lambda **fields: GOLESTAN_JOBS.update(job_id, **fields),
+            )
+        GOLESTAN_JOBS.update(
+            job_id,
             status="done",
+            stage="done",
+            progress=1.0,
             finished_at=datetime.now(UTC),
-            message=f"{response.fetched} استاد دریافت شد.",
+            message=_result_message(response),
             fetched=response.fetched,
             plan=response.plan,
             result=response.result,
             accounts=response.accounts,
+            catalog_plan=response.catalog_plan,
+            catalog_result=response.catalog_result,
             conflicts=response.conflicts,
             skipped=response.skipped,
         )
     except GolestanError as exc:
-        state.update(status="failed", finished_at=datetime.now(UTC), message=str(exc))
+        GOLESTAN_JOBS.update(
+            job_id, status="failed", finished_at=datetime.now(UTC), message=str(exc)
+        )
+    except HTTPException as exc:
+        # `_sync_now` خطای گلستان را برای درخواست عادی به 502 تبدیل می‌کند؛
+        # در پس‌زمینه همان پیام فارسی باید در وضعیت کار دیده شود.
+        GOLESTAN_JOBS.update(
+            job_id,
+            status="failed",
+            finished_at=datetime.now(UTC),
+            message=str(exc.detail),
+        )
     except Exception as exc:  # noqa: BLE001 - وضعیت باید همیشه بسته شود
-        state.update(
+        GOLESTAN_JOBS.update(
+            job_id,
             status="failed",
             finished_at=datetime.now(UTC),
             message=f"خطای غیرمنتظره: {type(exc).__name__}: {exc}",
         )
 
 
-@router.get("/golestan/sync", response_model=GolestanJobState)
-async def golestan_sync_status(
-    user: User = Depends(syncer),
-):
-    """آخرین وضعیت کار همگام‌سازی اساتید."""
-    settings = GolestanSettings.from_env()
-    state = GOLESTAN_JOBS.get(settings.login or "-")
-    if state is None:
-        raise HTTPException(404, "هنوز همگام‌سازی‌ای اجرا نشده است.")
-    return state
+def _result_message(response: GolestanSyncResponse) -> str:
+    parts = [f"{response.fetched} استاد دریافت شد."]
+    if response.result:
+        parts.append(
+            f"{response.result.get('created', 0)} ثبت، "
+            f"{response.result.get('updated', 0)} به‌روزرسانی، "
+            f"{response.result.get('deactivated', 0)} غیرفعال."
+        )
+    if response.catalog_result:
+        parts.append(
+            f"کاتالوگ: {response.catalog_result.get('courses_created', 0)} درس جدید، "
+            f"{response.catalog_result.get('rooms_created', 0)} کلاس جدید."
+        )
+    return " ".join(parts)
 
 
 async def _sync_now(
     settings: GolestanSettings,
     payload: GolestanSyncRequest,
+    *,
     session: AsyncSession,
+    progress=None,
 ) -> GolestanSyncResponse:
+    def report(**fields) -> None:
+        if progress is not None:
+            progress(**fields)
+
     filters: dict[int, tuple[str, str]] = {}
     if payload.faculty:
         filters[4] = (payload.faculty, payload.faculty)
     if payload.department:
         filters[6] = (payload.department, payload.department)
 
+    report(stage="teachers", progress=0.05, message="در حال دریافت گزارش ۱۱۳۱ (اساتید)…")
     try:
         rows = await fetch_teachers(settings, filters=filters or None)
     except GolestanError as exc:
         raise HTTPException(502, str(exc)) from exc
 
+    report(stage="planning", progress=0.4, message="در حال مقایسه با فهرست فعلی…")
     teachers = list((await session.execute(select(Teacher))).scalars().all())
-    plan = plan_sync(teachers, rows)
-    result = await apply_plan(session, plan) if payload.apply else None
+    # غیرفعال‌سازی فقط برای دریافت کامل و بدون فیلتر امن است؛ پاسخ فیلترشده
+    # فقط بخشی از اساتید را دارد و غیرفعال‌کردن بقیه فاجعه است.
+    unfiltered = not payload.faculty and not payload.department
+    plan = plan_sync(teachers, rows, deactivate_missing=unfiltered)
+    conflicts: list[str] = []
+
+    catalog_plan = None
+    if payload.catalog:
+        report(stage="catalog", progress=0.5, message="در حال دریافت گزارش ۱۲۴۸ (دروس)…")
+        term = (payload.term or "").strip() or await _latest_term_code(session)
+        if not term:
+            conflicts.append(
+                "همگام‌سازی دروس انجام نشد: کد ترم گلستان معلوم نیست. یک نیمسال تعریف "
+                "کنید یا کد ترم (term) را بفرستید."
+            )
+        else:
+            try:
+                offers = await fetch_offerings(
+                    settings,
+                    term=term,
+                    faculty=payload.faculty or "",
+                    department=payload.department or "",
+                )
+                courses = list((await session.execute(select(Course))).scalars().all())
+                rooms = list((await session.execute(select(Classroom))).scalars().all())
+                catalog_plan = plan_catalog(offers, courses, rooms)
+            except GolestanError as exc:
+                # شکست گزارش ۱۲۴۸ نباید همگام‌سازی اساتید را از بین ببرد.
+                conflicts.append(f"دریافت کاتالوگ (گزارش ۱۲۴۸) ناموفق بود: {exc}")
+
+    report(stage="apply", progress=0.7, message="در حال نوشتن تغییرات…")
+    result = await apply_plan(session, plan, known=teachers) if payload.apply else None
     accounts = await provision_teacher_accounts(session) if payload.apply else None
+    catalog_result = (
+        await apply_catalog(session, catalog_plan)
+        if payload.apply and catalog_plan is not None
+        else None
+    )
+    report(stage="done", progress=1.0, message="پایان.")
 
     return GolestanSyncResponse(
         accounts=accounts.summary() if accounts else None,
@@ -646,6 +822,17 @@ async def _sync_now(
         fetched=len(rows),
         plan=plan.summary(),
         result=result.summary() if result else None,
-        conflicts=(result.conflicts if result else plan.conflicts),
+        catalog_plan=catalog_plan.summary() if catalog_plan else None,
+        catalog_result=catalog_result.summary() if catalog_result else None,
+        conflicts=(result.conflicts if result else plan.conflicts) + conflicts,
         skipped=result.skipped if result else [],
     )
+
+
+async def _latest_term_code(session: AsyncSession) -> str:
+    term = (
+        await session.execute(
+            select(Term).order_by(Term.year.desc(), Term.semester.desc())
+        )
+    ).scalars().first()
+    return term.code if term is not None else ""

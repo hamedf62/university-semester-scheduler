@@ -12,15 +12,15 @@ from app.services.import_offerings import (
     ParsedSection,
     ParsedSession,
     ParsedWorkbook,
-    _room_of,
     name_key,
     parse_workbook,
+    room_of,
 )
 
 
 def test_classroom_number_is_parsed_from_arabic_spelling():
     """متن مکان با «ك» و «ي» عربی می‌آید و `normalise` آن را فارسی می‌کند."""
-    code, _name, kind = _room_of(
+    code, _name, kind = room_of(
         "دانشكده علوم انساني يزد كلاس شماره 311-انساني", "علوم انساني يزد"
     )
     assert code == "H-311"
@@ -28,12 +28,12 @@ def test_classroom_number_is_parsed_from_arabic_spelling():
 
 
 def test_engineering_classroom_uses_its_own_prefix():
-    code, _name, _kind = _room_of("دانشكده فني و مهندسي كلاس شماره 214 فني", "علوم انساني يزد")
+    code, _name, _kind = room_of("دانشكده فني و مهندسي كلاس شماره 214 فني", "علوم انساني يزد")
     assert code == "E-214"
 
 
 def test_classroom_without_the_word_shomare():
-    code, _name, _kind = _room_of("دانشكده علوم انساني يزد كلاس 323-انساني", "علوم انساني يزد")
+    code, _name, _kind = room_of("دانشكده علوم انساني يزد كلاس 323-انساني", "علوم انساني يزد")
     assert code == "H-323"
 
 

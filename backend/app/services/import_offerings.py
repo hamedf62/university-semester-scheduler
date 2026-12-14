@@ -151,7 +151,7 @@ class ParsedWorkbook:
         return sorted({s.department for s in self.sections if s.department})
 
 
-def _room_of(place: str, faculty_name: str) -> tuple[str, str, str]:
+def room_of(place: str, faculty_name: str) -> tuple[str, str, str]:
     """(کد، نام، نوع) کلاس از متن مکان."""
     location = normalise(place)
     for prefix in (f"دانشکده {faculty_name}", "دانشکده علوم انسانی", "دانشکده فنی و مهندسی"):
@@ -195,6 +195,22 @@ def _room_of(place: str, faculty_name: str) -> tuple[str, str, str]:
 
     slug = re.sub(r"[^0-9A-Za-zآ-ی]+", "-", location).strip("-")[:24]
     return f"R-{slug or 'X'}", location or "کلاس", RoomType.NORMAL.value
+
+
+
+def places_of(text: str) -> list[str]:
+    """مکان هر جلسه از متن «زمان و مکان» گزارش ۱۲۴۸/فایل گلستان.
+
+    چند جلسه با «، درس(...)» از هم جدا می‌شوند؛ همان الگوی `SESSION_RE`
+    استفاده می‌شود که فایل ورودی را تجزیه می‌کند تا کد کلاس در هر دو مسیر
+    یکسان باشد.
+    """
+    places: list[str] = []
+    for chunk in re.split(r"[،,]\s*(?=درس\()", normalise(text)):
+        found = SESSION_RE.match(chunk.strip())
+        if found:
+            places.append(normalise(found.group("place")))
+    return places
 
 
 def parse_workbook(source: str | io.BytesIO) -> ParsedWorkbook:
@@ -271,7 +287,7 @@ def parse_workbook(source: str | io.BytesIO) -> ParsedWorkbook:
                         break
             if day is None or day > 5:
                 continue
-            code, name, kind = _room_of(found.group("place"), faculty_name)
+            code, name, kind = room_of(found.group("place"), faculty_name)
             parity = {"ف": "odd", "ز": "even"}.get(found.group("parity") or "", "both")
             parsed.sessions.append(
                 ParsedSession(

@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  api, type Course, type Faculty, type GolestanJob, type GolestanSync, type TeacherInput,
-  type TeacherOverview
+  api, type Course, type Faculty, type TeacherInput, type TeacherOverview
 } from "../lib/api";
 import { CourseTeacherDndBoard } from "../components/CourseTeacherDndBoard";
+import { GolestanSyncDialog } from "../components/GolestanSyncDialog";
 import { fa } from "../lib/format";
 import { canEditContent, canSyncGolestan, useMe } from "../lib/roles";
 
@@ -19,7 +19,8 @@ const FILTERS: { key: Filter; label: string }[] = [
 
 const EMPTY: TeacherInput = {
   first_name: "", last_name: "", code: "", national_code: "", department: "",
-  faculty_id: null, max_sessions_per_week: 20, is_active: true
+  faculty_id: null, rank: "", employment: "", email: "", mobile: "",
+  max_sessions_per_week: 20, is_active: true
 };
 
 /** ارقام فارسی/عربی و نیم‌فاصله را برای جست‌وجو یکدست می‌کند. */
@@ -44,10 +45,9 @@ export function TeachersPage() {
   const [showForm, setShowForm] = useState(false);
   const [courseTarget, setCourseTarget] = useState<TeacherOverview | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [glResult, setGlResult] = useState<GolestanSync | null>(null);
+  const [showGolestan, setShowGolestan] = useState(false);
   const formRef = useRef<HTMLDialogElement>(null);
   const courseRef = useRef<HTMLDialogElement>(null);
-  const golestanRef = useRef<HTMLDialogElement>(null);
 
   const teachers = useQuery({ queryKey: ["teachers-overview"], queryFn: () => api.teacherOverview() });
   const courses = useQuery({ queryKey: ["courses"], queryFn: () => api.list<Course>("courses", { size: 500 }) });
@@ -116,7 +116,10 @@ export function TeachersPage() {
       first_name: teacher.first_name, last_name: teacher.last_name,
       code: teacher.code ?? "", national_code: teacher.national_code ?? "",
       department: teacher.department ?? "",
-      faculty_id: teacher.faculty_id, max_sessions_per_week: teacher.max_sessions_per_week,
+      faculty_id: teacher.faculty_id, rank: teacher.rank ?? "",
+      employment: teacher.employment ?? "", email: teacher.email ?? "",
+      mobile: teacher.mobile ?? "",
+      max_sessions_per_week: teacher.max_sessions_per_week,
       is_active: teacher.is_active
     });
     setShowForm(true);
@@ -187,71 +190,6 @@ export function TeachersPage() {
     return pattern ? all.filter((c) => fold(`${c.name} ${c.code}`).includes(pattern)) : all;
   }, [courses.data, courseNeedle]);
 
-  const [glJob, setGlJob] = useState<GolestanJob | null>(null);
-
-  const golestanStatus = useQuery({
-    queryKey: ["golestan-status"],
-    queryFn: () => api.golestanStatus(),
-    enabled: editable
-  });
-
-  // گزارش ۱۱۳۱ کامل چند دقیقه طول می‌کشد؛ کار در پس‌زمینه اجرا می‌شود و
-  // پیشرفتش با همین کلید خوانده می‌شود تا مرورگر/پروکسی قطع نشود.
-  const golestanJob = useQuery({
-    queryKey: ["golestan-job"],
-    queryFn: () => api.golestanJob(),
-    enabled: false,
-    refetchInterval: (query) => {
-      const status = query.state.data?.status;
-      return status === "queued" || status === "running" ? 3000 : false;
-    }
-  });
-
-  useEffect(() => {
-    const job = golestanJob.data;
-    if (!job) return;
-    setGlJob(job);
-    if (job.status === "done") {
-      setGlResult({
-        mode: job.mode,
-        fetched: job.fetched,
-        plan: job.plan,
-        result: job.result,
-        accounts: job.accounts,
-        conflicts: job.conflicts,
-        skipped: job.skipped
-      });
-      if (job.mode === "apply") {
-        setNotice(
-          `گلستان اعمال شد: ${fa(job.result?.created ?? 0)} استاد جدید و ` +
-          `${fa(job.result?.updated ?? 0)} به‌روزرسانی.`
-        );
-        void refresh();
-      }
-    }
-  }, [golestanJob.data]);
-
-  const golestan = useMutation({
-    mutationFn: (apply: boolean) => api.syncGolestan(apply),
-    onSuccess: async (data) => {
-      if ("status" in data) {
-        setGlJob(data);
-        await golestanJob.refetch();
-      } else {
-        setGlResult(data);
-      }
-    }
-  });
-
-  const openGolestan = () => {
-    setGlResult(null);
-    setGlJob(null);
-    golestan.reset();
-    golestanRef.current?.showModal();
-  };
-
-  const glRunning = golestan.isPending || glJob?.status === "queued" || glJob?.status === "running";
-
   return (
     <section className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -283,7 +221,7 @@ export function TeachersPage() {
               </div>
             )}
             {canSyncGolestan(me) && (
-              <button className="btn btn-outline btn-sm" onClick={openGolestan}>
+              <button className="btn btn-outline btn-sm" onClick={() => setShowGolestan(true)}>
                 دریافت از گلستان
               </button>
             )}
@@ -386,6 +324,11 @@ export function TeachersPage() {
                       <div className="font-medium">{teacher.first_name} {teacher.last_name}</div>
                       {teacher.department && (
                         <div className="text-xs text-base-content/50">{teacher.department}</div>
+                      )}
+                      {(teacher.rank || teacher.employment) && (
+                        <div className="text-[11px] text-base-content/40">
+                          {[teacher.rank, teacher.employment].filter(Boolean).join(" — ")}
+                        </div>
                       )}
                       {!teacher.code && !teacher.national_code && (
                         <span className="badge badge-warning badge-xs mt-1">شناسه ندارد</span>
@@ -511,6 +454,37 @@ export function TeachersPage() {
                 ))}
               </select>
             </Field>
+            <div className="sm:col-span-2">
+              <p className="mb-2 text-xs font-medium text-base-content/60">
+                اطلاعات تکمیلی — از گزارش ۱۱۳۱ گلستان پر می‌شود و ویرایش دستی هم مجاز است.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="مرتبهٔ علمی">
+                  <input className="input input-bordered input-sm w-full"
+                         placeholder="مثلاً استادیار"
+                         value={draft.rank ?? ""}
+                         onChange={(e) => setDraft({ ...draft, rank: e.target.value })} />
+                </Field>
+                <Field label="وضعیت استخدام">
+                  <input className="input input-bordered input-sm w-full"
+                         placeholder="مثلاً رسمی قطعی"
+                         value={draft.employment ?? ""}
+                         onChange={(e) => setDraft({ ...draft, employment: e.target.value })} />
+                </Field>
+                <Field label="رایانامه">
+                  <input className="input input-bordered input-sm w-full" dir="ltr"
+                         type="email" placeholder="name@example.ac.ir"
+                         value={draft.email ?? ""}
+                         onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
+                </Field>
+                <Field label="تلفن همراه">
+                  <input className="input input-bordered input-sm w-full font-mono" dir="ltr"
+                         placeholder="09xxxxxxxxx"
+                         value={draft.mobile ?? ""}
+                         onChange={(e) => setDraft({ ...draft, mobile: e.target.value })} />
+                </Field>
+              </div>
+            </div>
             <Field label="سقف جلسهٔ هفتگی">
               <input type="number" min={1} max={40} className="input input-bordered input-sm w-full"
                      value={draft.max_sessions_per_week ?? 20}
@@ -605,97 +579,11 @@ export function TeachersPage() {
         <form method="dialog" className="modal-backdrop"><button>بستن</button></form>
       </dialog>
 
-      <dialog ref={golestanRef} className="modal">
-        <div className="modal-box max-w-2xl">
-          <h3 className="text-lg font-bold">دریافت فهرست اساتید از گلستان</h3>
-          <p className="mb-3 text-xs text-base-content/60">
-            گزارش ۱۱۳۱ گلستان خوانده می‌شود. اول پیش‌نمایش بگیرید؛ هیچ استادی حذف نمی‌شود،
-            سقف هفتگی و وضعیت فعال دست نمی‌خورد و شمارهٔ استادیِ متفاوت خودکار جایگزین نمی‌شود.
-          </p>
-
-          <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-            <span className={`badge badge-sm ${golestanStatus.data?.configured ? "badge-success" : "badge-warning"}`}>
-              {golestanStatus.data?.configured ? "تنظیم‌شده" : "تنظیم نشده"}
-            </span>
-            <span className="font-mono text-base-content/60" dir="ltr">
-              {golestanStatus.data?.url ?? "…"}
-            </span>
-            <span className="text-base-content/60">
-              اساتید فعلی: {fa(golestanStatus.data?.teachers_in_database ?? 0)}
-            </span>
-          </div>
-
-          {golestanStatus.data && !golestanStatus.data.configured && (
-            <div className="alert alert-warning alert-soft py-2 text-sm">
-              <span>{golestanStatus.data.hint || "اتصال گلستان تنظیم نشده است."}</span>
-            </div>
-          )}
-
-          {golestan.isError && (
-            <div className="alert alert-error alert-soft mt-2 py-2 text-sm">
-              <span>{(golestan.error as Error).message}</span>
-            </div>
-          )}
-
-          {glResult && glResult.plan && (
-            <div className="mt-3 space-y-2">
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <Stat label="دریافت‌شده" value={fa(glResult.fetched)} />
-                <Stat label="استاد جدید" value={fa(glResult.plan.creates)} />
-                <Stat label="تغییر" value={fa(glResult.plan.updates)} />
-                <Stat label="بی‌تغییر" value={fa(glResult.plan.unchanged)} />
-              </div>
-
-              {glResult.result && (
-                <p className="text-sm">
-                  اعمال شد: {fa(glResult.result.created)} ثبت، {fa(glResult.result.updated)} به‌روزرسانی
-                  {glResult.result.skipped > 0 && `، ${fa(glResult.result.skipped)} رد‌شده`}.
-                  {glResult.accounts && ` ${fa(glResult.accounts.created)} حساب ورود جدید برای اساتید ساخته شد (نام کاربری و رمز اولیه: کد ملی).`}
-                </p>
-              )}
-
-              {(glResult.conflicts.length > 0 || glResult.skipped.length > 0 || (glResult.accounts?.conflicts.length ?? 0) > 0) && (
-                <div className="max-h-40 overflow-y-auto rounded-box border border-base-300 p-2 text-xs">
-                  {glResult.conflicts.map((line) => (
-                    <p key={line} className="text-warning">! {line}</p>
-                  ))}
-                  {glResult.accounts?.conflicts.map((line) => (
-                    <p key={line} className="text-warning">! {line}</p>
-                  ))}
-                  {glResult.skipped.map((line) => (
-                    <p key={line} className="text-base-content/60">- {line}</p>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="modal-action">
-            <button className="btn btn-ghost btn-sm" onClick={() => golestanRef.current?.close()}>
-              بستن
-            </button>
-            <button
-              className="btn btn-outline btn-sm"
-              onClick={() => golestan.mutate(false)}
-              disabled={glRunning || !golestanStatus.data?.configured}
-            >
-              {glRunning && glResult === null ? "در حال دریافت…" : "پیش‌نمایش"}
-            </button>
-            <button
-              className="btn btn-primary btn-sm"
-              onClick={() => golestan.mutate(true)}
-              disabled={
-                glRunning || !golestanStatus.data?.configured ||
-                glResult === null || glResult.mode === "apply" ||
-                !glResult.plan || glResult.plan.creates + glResult.plan.updates === 0
-              }
-            >
-              اعمال روی پایگاه‌داده
-            </button>
-          </div>
-        </div>
-        <form method="dialog" className="modal-backdrop"><button>بستن</button></form>
-      </dialog>
+      <GolestanSyncDialog
+        open={showGolestan}
+        onClose={() => setShowGolestan(false)}
+        onApplied={refresh}
+      />
     </section>
   );
 }

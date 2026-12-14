@@ -62,7 +62,8 @@ def _print_plan(plan, rows: list[GolestanTeacher]) -> None:
     print(
         f"دریافت‌شده از گلستان: {summary['sources']} استاد\n"
         f"  جدید: {summary['creates']}   تغییر: {summary['updates']}   "
-        f"بی‌تغییر: {summary['unchanged']}   تعارض: {summary['conflicts']}"
+        f"بی‌تغییر: {summary['unchanged']}   غیرفعال: {summary['deactivations']}   "
+        f"تعارض: {summary['conflicts']}"
     )
     for row in plan.creates[:10]:
         print(f"  + {row.name}  کد {row.code or '—'}  {row.department or ''}".rstrip())
@@ -73,6 +74,10 @@ def _print_plan(plan, rows: list[GolestanTeacher]) -> None:
         print(f"  ~ {update.teacher.name}: {fields}")
     if len(plan.updates) > 10:
         print(f"  … و {len(plan.updates) - 10} تغییر دیگر")
+    for teacher in plan.deactivations[:10]:
+        print(f"  - غیرفعال: {teacher.name}")
+    if len(plan.deactivations) > 10:
+        print(f"  … و {len(plan.deactivations) - 10} استاد دیگر غیرفعال می‌شود")
     for conflict in plan.conflicts[:10]:
         print(f"  ! {conflict}")
     if len(plan.conflicts) > 10:
@@ -147,7 +152,17 @@ async def run(args: argparse.Namespace) -> int:
     async with factory() as session:
         teachers = list((await session.execute(select(Teacher))).scalars().all())
         print(f"اساتید فعلی پایگاه‌داده: {len(teachers)}")
-        plan = plan_sync(teachers, rows)
+        # غیرفعال‌سازی فقط برای دریافتِ کامل و بدون فیلتر/محدودیت امن است؛
+        # پاسخ فیلترشده یا بریده بخشی از اساتید را دارد.
+        deactivate = bool(args.deactivate_missing) and not (
+            args.faculty or args.dept or args.limit
+        )
+        if args.deactivate_missing and not deactivate:
+            print(
+                "هشدار: با فیلتر/محدودیت، غیرفعال‌سازی غایبان انجام نمی‌شود.",
+                file=sys.stderr,
+            )
+        plan = plan_sync(teachers, rows, deactivate_missing=deactivate)
         _print_plan(plan, rows)
         if not args.apply:
             print("\nحالت پیش‌نمایش — برای نوشتن، دوباره با --apply اجرا کنید.")
@@ -155,7 +170,8 @@ async def run(args: argparse.Namespace) -> int:
         result = await apply_plan(session, plan)
         print(
             f"\nثبت شد: {result.created} استاد جدید، {result.updated} به‌روزرسانی، "
-            f"{len(result.skipped)} رد‌شده، {len(result.conflicts)} تعارض."
+            f"{result.deactivated} غیرفعال، {len(result.skipped)} رد‌شده، "
+            f"{len(result.conflicts)} تعارض."
         )
         for line in result.skipped[:10]:
             print(f"  - {line}")
@@ -175,6 +191,11 @@ def main() -> None:
     parser.add_argument("--url", help="آدرس وب‌سرویس (پیش‌فرض GOLESTAN_URL)")
     parser.add_argument("--timeout", type=int, help="مهلت هر درخواست به ثانیه")
     parser.add_argument("--limit", type=int, help="فقط N رکورد اول (برای آزمایش)")
+    parser.add_argument(
+        "--deactivate-missing",
+        action="store_true",
+        help="اساتیدِ نیامده در دریافتِ کامل را غیرفعال کن (حذف نمی‌شوند)",
+    )
     args = parser.parse_args()
     raise SystemExit(asyncio.run(run(args)))
 

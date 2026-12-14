@@ -24,6 +24,10 @@ CREATE TABLE teacher__new (
     national_code VARCHAR,
     department VARCHAR NOT NULL DEFAULT '',
     faculty_id INTEGER,
+    rank VARCHAR,
+    employment VARCHAR,
+    email VARCHAR,
+    mobile VARCHAR,
     max_sessions_per_week INTEGER NOT NULL,
     is_active BOOLEAN NOT NULL,
     created_at DATETIME NOT NULL,
@@ -110,11 +114,18 @@ async def _sqlite(conn) -> None:
         await conn.execute(text("DROP TABLE teacher"))
         await conn.execute(text("ALTER TABLE teacher__new RENAME TO teacher"))
         # جدول از نو ساخته شد و ستون‌های جدید را دارد؛ ALTER دوباره خطا می‌دهد.
-        columns = columns | {"first_name", "last_name", "national_code", "department"}
+        columns = columns | {
+            "first_name", "last_name", "national_code", "department",
+            "rank", "employment", "email", "mobile",
+        }
     if "department" not in columns:
         await conn.execute(
             text("ALTER TABLE teacher ADD COLUMN department VARCHAR NOT NULL DEFAULT ''")
         )
+    # اطلاعات تکمیلی گزارش ۱۱۳۱؛ در نسخه‌های قدیمی وجود ندارند.
+    for column in ("rank", "employment", "email", "mobile"):
+        if column not in columns:
+            await conn.execute(text(f"ALTER TABLE teacher ADD COLUMN {column} VARCHAR"))
     await conn.execute(
         text("CREATE INDEX IF NOT EXISTS ix_teacher_department ON teacher (department)")
     )
@@ -223,6 +234,8 @@ async def _postgres(conn) -> None:
     await conn.execute(
         text("ALTER TABLE teacher ADD COLUMN IF NOT EXISTS department VARCHAR DEFAULT ''")
     )
+    for column in ("rank", "employment", "email", "mobile"):
+        await conn.execute(text(f"ALTER TABLE teacher ADD COLUMN IF NOT EXISTS {column} VARCHAR"))
     await conn.execute(text("UPDATE teacher SET department = '' WHERE department IS NULL"))
     await conn.execute(
         text("CREATE INDEX IF NOT EXISTS ix_teacher_department ON teacher (department)")

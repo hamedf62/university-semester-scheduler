@@ -54,7 +54,12 @@ export function SetupPage() {
 
   const courses = useQuery({ queryKey: ["courses"], queryFn: () => api.list<Course>("courses", { size: 500 }) });
   const groups = useQuery({ queryKey: ["groups"], queryFn: () => api.list<Group>("groups", { size: 500 }) });
-  const teachers = useQuery({ queryKey: ["teachers-overview"], queryFn: () => api.teacherOverview() });
+  // دروسِ هر استاد در همین ترم خوانده می‌شود، نه درس‌های همهٔ ترم‌ها؛ وگرنه
+  // شمارش‌ها و «بدون درس» در صفحهٔ یک ترم گمراه‌کننده می‌شود.
+  const teachers = useQuery({
+    queryKey: ["teachers-overview", pid],
+    queryFn: () => api.teacherOverview({ project_id: pid })
+  });
   const termTeachers = useQuery({ queryKey: ["project-teachers", pid], queryFn: () => api.projectTeachers(pid) });
   const readiness = useQuery({ queryKey: ["readiness", pid], queryFn: () => api.readiness(pid) });
 

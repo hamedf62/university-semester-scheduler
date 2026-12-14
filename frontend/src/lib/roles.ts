@@ -26,9 +26,13 @@ export function canPlan(me?: Me): boolean {
   return me?.role === "scheduler";
 }
 
-/** دریافت/به‌روزرسانی فهرست اساتید از گلستان: مدیر سامانه و مدیر آموزش. */
+/** دریافت/به‌روزرسانی اساتید و کاتالوگ از گلستان: فقط مدیر سامانه.
+ *
+ * تعریف ترم جدید یک عملیات سطح سامانه است؛ مدیر آموزش/گروه این دکمه را
+ * نمی‌بیند و بک‌اند هم برایشان ۴۰۳ می‌دهد.
+ */
 export function canSyncGolestan(me?: Me): boolean {
-  return !!me && ["scheduler", "education_admin"].includes(me.role);
+  return me?.role === "scheduler";
 }
 
 export function isAdmin(me?: Me): boolean {

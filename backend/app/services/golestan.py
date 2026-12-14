@@ -577,10 +577,13 @@ class SyncPlan:
     updates: list[PlannedUpdate] = field(default_factory=list)
     unchanged: list[GolestanTeacher] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
+    #: اساتید فعلی که در پاسخِ کاملِ گلستان نیامده‌اند و باید غیرفعال شوند.
+    #: فقط وقتی پر می‌شود که `deactivate_missing=True` باشد (دریافت بدون فیلتر).
+    deactivations: list[Teacher] = field(default_factory=list)
 
     @property
     def has_changes(self) -> bool:
-        return bool(self.creates or self.updates)
+        return bool(self.creates or self.updates or self.deactivations)
 
     def summary(self) -> dict:
         return {
@@ -589,6 +592,7 @@ class SyncPlan:
             "updates": len(self.updates),
             "unchanged": len(self.unchanged),
             "conflicts": len(self.conflicts),
+            "deactivations": len(self.deactivations),
         }
 
 
@@ -598,12 +602,25 @@ def _teacher_name_key(teacher: Teacher) -> str:
     return " ".join(sorted({*first.split(), *last.split()}))
 
 
-def plan_sync(teachers: list[Teacher], rows: list[GolestanTeacher]) -> SyncPlan:
+def plan_sync(
+    teachers: list[Teacher],
+    rows: list[GolestanTeacher],
+    *,
+    deactivate_missing: bool = False,
+    max_deactivation_ratio: float = 0.5,
+) -> SyncPlan:
     """تفاوت فهرست فعلی و رکوردهای گلستان را حساب می‌کند.
 
     ترتیب تطبیق: شمارهٔ استادی → کد ملی → نام کامل (بی‌توجه به ترتیب کلمات).
     هیچ رکوردی حذف نمی‌شود؛ رکوردهای گلستان که در پایگاه‌داده نیستند ساخته
-    می‌شوند و اساتید فعلی که در گلستان نیستند دست‌نخورده می‌مانند.
+    می‌شوند و اساتید فعلی که در گلستان نیستند فقط وقتی `deactivate_missing`
+    باشد غیرفعال (نه حذف) می‌شوند.
+
+    `deactivate_missing` را تنها برای دریافتِ کامل و بدون فیلتر روشن کنید:
+    پاسخِ فیلترشده فقط بخشی از اساتید را دارد و غیرفعال‌کردن بقیه فاجعه است.
+    حتی در حالت کامل، اگر بیش از `max_deactivation_ratio` از اساتید فعال
+    غیرفعال شوند، احتمالاً پاسخ ناقص/بریده است؛ در آن حالت به‌جای نوشتن،
+    هشدار گزارش می‌شود و فهرست غیرفعال‌سازی خالی می‌ماند.
     """
     plan = SyncPlan()
     by_code = {teacher.code: teacher for teacher in teachers if teacher.code}
@@ -616,6 +633,8 @@ def plan_sync(teachers: list[Teacher], rows: list[GolestanTeacher]) -> SyncPlan:
 
     seen_codes: dict[str, GolestanTeacher] = {}
     seen_national: dict[str, GolestanTeacher] = {}
+    #: هر استادی که گلستان به آن اشاره کرده (حتی با تعارض) نباید غیرفعال شود.
+    matched_ids: set[int] = set()
 
     for row in rows:
         if not row.name:
@@ -646,6 +665,9 @@ def plan_sync(teachers: list[Teacher], rows: list[GolestanTeacher]) -> SyncPlan:
             target = by_national.get(row.national_code)
         if target is None:
             matches = by_name.get(row.name_key, [])
+            # نام مشترک یعنی «حضور در گلستان» ثابت شده است؛ حتی اگر تطبیق
+            # خودکار نکنیم، نباید این افراد را غایب/غیرفعال بشماریم.
+            matched_ids.update(match.id for match in matches if match.id is not None)
             if len(matches) > 1:
                 plan.conflicts.append(
                     f"«{row.name}» در پایگاه‌داده {len(matches)} رکورد هم‌نام دارد و "
@@ -653,6 +675,9 @@ def plan_sync(teachers: list[Teacher], rows: list[GolestanTeacher]) -> SyncPlan:
                 )
                 continue
             target = matches[0] if matches else None
+
+        if target is not None and target.id is not None:
+            matched_ids.add(target.id)
 
         if target is not None:
             # شمارهٔ ساختگی (T0001…) شمارهٔ واقعی نیست و مانع تطبیق نمی‌شود؛
@@ -684,6 +709,26 @@ def plan_sync(teachers: list[Teacher], rows: list[GolestanTeacher]) -> SyncPlan:
             plan.updates.append(PlannedUpdate(teacher=target, changes=changes, incoming=row))
         else:
             plan.unchanged.append(row)
+
+    if deactivate_missing:
+        missing = [
+            teacher
+            for teacher in teachers
+            if teacher.id is not None
+            and teacher.id not in matched_ids
+            and teacher.is_active
+        ]
+        active = [teacher for teacher in teachers if teacher.is_active]
+        ratio = len(missing) / len(active) if active else 0.0
+        if missing and ratio > max_deactivation_ratio:
+            plan.conflicts.append(
+                f"{len(missing)} استاد از {len(active)} استاد فعال در پاسخ گلستان نیامدند "
+                f"({ratio:.0%} > {max_deactivation_ratio:.0%})؛ پاسخ احتمالاً ناقص است و "
+                "برای جلوگیری از غیرفعال‌سازی گروهی، هیچ‌کس غیرفعال نشد. "
+                "پاسخ را بررسی و دوباره اجرا کنید."
+            )
+        else:
+            plan.deactivations = missing
 
     return plan
 
@@ -722,39 +767,17 @@ def _changes_for(teacher: Teacher, row: GolestanTeacher) -> dict[str, object]:
             changes["name"] = f"{first} {last}".strip()
     if row.department and getattr(teacher, "department", "") != row.department:
         changes["department"] = row.department
+
+    # اطلاعات تکمیلی گزارش ۱۱۳۱. فقط وقتی گلستان مقدار دارد و با ذخیره فرق
+    # می‌کند نوشته می‌شود؛ مقدار دستیِ سامانه با فیلد خالیِ گلستان پاک نمی‌شود.
+    for field_name in ("rank", "employment", "email", "mobile"):
+        incoming = getattr(row, field_name, "")
+        if incoming and getattr(teacher, field_name, None) != incoming:
+            changes[field_name] = incoming
     return changes
 
 
 # ── اعمال برنامه ────────────────────────────────────────────────────────────
-
-
-def _faculty_code(name: str) -> str:
-    return "GL-" + hashlib.sha1(name.encode("utf-8")).hexdigest()[:8].upper()
-
-
-async def _resolve_faculty(
-    session: AsyncSession, name: str, cache: dict[str, Faculty]
-) -> Faculty | None:
-    """دانشکده را با نام پیدا می‌کند و اگر نبود می‌سازد (کد پایدار از نام)."""
-    cleaned = normalise(name, digits=False)
-    if not cleaned:
-        return None
-    if cleaned in cache:
-        return cache[cleaned]
-    faculty = (
-        await session.execute(select(Faculty).where(Faculty.name == cleaned))
-    ).scalars().first()
-    if faculty is None:
-        code = _faculty_code(cleaned)
-        faculty = (
-            await session.execute(select(Faculty).where(Faculty.code == code))
-        ).scalars().first()
-        if faculty is None:
-            faculty = Faculty(name=cleaned, code=code)
-            session.add(faculty)
-            await session.flush()
-    cache[cleaned] = faculty
-    return faculty
 
 
 @dataclass
@@ -762,82 +785,177 @@ class SyncResult:
     created: int = 0
     updated: int = 0
     unchanged: int = 0
+    deactivated: int = 0
     skipped: list[str] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
     created_names: list[str] = field(default_factory=list)
     updated_names: list[str] = field(default_factory=list)
+    deactivated_names: list[str] = field(default_factory=list)
 
     def summary(self) -> dict:
         return {
             "created": self.created,
             "updated": self.updated,
             "unchanged": self.unchanged,
+            "deactivated": self.deactivated,
             "skipped": len(self.skipped),
             "conflicts": len(self.conflicts),
             "created_names": self.created_names[:20],
             "updated_names": self.updated_names[:20],
+            "deactivated_names": self.deactivated_names[:50],
         }
 
 
-async def apply_plan(
-    session: AsyncSession, plan: SyncPlan, *, extra_conflicts: list[str] | None = None
-) -> SyncResult:
-    """برنامه را در پایگاه‌داده می‌نویسد (commit در پایان).
+def _faculty_code(name: str) -> str:
+    return "GL-" + hashlib.sha1(name.encode("utf-8")).hexdigest()[:8].upper()
 
-    `max_sessions_per_week` و `is_active` عمداً دست نمی‌خورند: این‌ها سیاست
-    آموزشی‌اند نه دادهٔ گلستان.
+
+class FacultyIndex:
+    """دانشکده‌ها را در حافظه تطبیق می‌دهد تا هر ردیف یک SELECT نزند.
+
+    گزارش کامل حدود ۱٬۵۰۰ استاد دارد و نسخهٔ قبلی برای هر ردیف `_resolve_faculty`
+    را صدا می‌زد که خودش دو پرس‌وجو داشت؛ روی Postgres دوردست این هزاران
+    رفت‌وبرگشت در پنجرهٔ چهار‌دقیقه‌ای گزارش می‌شد.
+    """
+
+    def __init__(self, faculties: list[Faculty]):
+        self.by_name = {normalise(f.name, digits=False): f for f in faculties if f.name}
+        self.by_code = {f.code: f for f in faculties if f.code}
+        self.created: list[Faculty] = []
+
+    def get(self, name: str) -> Faculty | None:
+        cleaned = normalise(name, digits=False)
+        if not cleaned:
+            return None
+        found = self.by_name.get(cleaned)
+        if found is not None:
+            return found
+        code = _faculty_code(cleaned)
+        found = self.by_code.get(code)
+        if found is None:
+            found = Faculty(name=cleaned, code=code)
+            self.created.append(found)
+            self.by_code[code] = found
+        self.by_name[cleaned] = found
+        return found
+
+
+async def apply_plan(
+    session: AsyncSession,
+    plan: SyncPlan,
+    *,
+    extra_conflicts: list[str] | None = None,
+    known: list[Teacher] | None = None,
+) -> SyncResult:
+    """برنامه را در پایگاه‌داده می‌نویسد (یک commit در پایان).
+
+    `max_sessions_per_week` عمداً دست نمی‌خورد: سیاست آموزشی است نه دادهٔ
+    گلستان. `is_active` فقط برای غایبانِ دریافتِ کامل (در `plan.deactivations`)
+    تغییر می‌کند و همیشه False است — هیچ رکوردی حذف نمی‌شود.
+
+    `known` فهرست اساتیدی است که `plan_sync` دیده است؛ اگر داده شود دوباره
+    خوانده نمی‌شود و فقط یک پرس‌وجوی دانشکده‌ها و یک commit اجرا می‌شود.
     """
     result = SyncResult(
-        unchanged=len(plan.unchanged), conflicts=list(plan.conflicts) + list(extra_conflicts or [])
+        unchanged=len(plan.unchanged),
+        conflicts=list(plan.conflicts) + list(extra_conflicts or []),
     )
-    cache: dict[str, Faculty] = {}
 
+    if known is None:
+        known = list((await session.execute(select(Teacher))).scalars().all())
+    known_codes = {teacher.code for teacher in known if teacher.code}
+    known_nationals = {teacher.national_code for teacher in known if teacher.national_code}
+
+    faculties = (await session.execute(select(Faculty))).scalars().all()
+    index = FacultyIndex(list(faculties))
+
+    pending: list[tuple[GolestanTeacher, Teacher]] = []
     for row in plan.creates:
         if not row.code and not row.national_code:
             result.skipped.append(
                 f"«{row.name}»: نه شمارهٔ استادی داشت نه کد ملی؛ طبق قاعدهٔ هویت ثبت نشد."
             )
             continue
-        exists = None
-        if row.code:
-            exists = (
-                await session.execute(select(Teacher).where(Teacher.code == row.code))
-            ).scalars().first()
-        if exists is None and row.national_code:
-            exists = (
-                await session.execute(
-                    select(Teacher).where(Teacher.national_code == row.national_code)
-                )
-            ).scalars().first()
-        if exists is not None:
-            result.conflicts.append(f"«{row.name}» با «{exists.name}» تکراری است؛ ساخته نشد.")
+        # ردیف تکراری در همان پاسخ نیز رد می‌شود؛ پیش‌تر فقط یکتایی پایگاه‌داده
+        # جلوی آن را می‌گرفت و کل دسته را با خطا برمی‌گرداند.
+        if row.code and row.code in known_codes:
+            result.conflicts.append(
+                f"«{row.name}»: شمارهٔ استادی «{row.code}» تکراری است؛ ساخته نشد."
+            )
             continue
-        faculty = await _resolve_faculty(session, row.faculty, cache)
-        session.add(
-            Teacher(
-                first_name=row.first_name,
-                last_name=row.last_name,
-                name=row.name,
-                code=row.code or None,
-                national_code=row.national_code,
-                faculty_id=faculty.id if faculty else None,
-                department=row.department,
-                is_active=True,
+        if row.national_code and row.national_code in known_nationals:
+            result.conflicts.append(
+                f"«{row.name}»: کد ملی «{row.national_code}» تکراری است؛ ساخته نشد."
+            )
+            continue
+        if row.code:
+            known_codes.add(row.code)
+        if row.national_code:
+            known_nationals.add(row.national_code)
+        pending.append(
+            (
+                row,
+                Teacher(
+                    first_name=row.first_name,
+                    last_name=row.last_name,
+                    name=row.name,
+                    code=row.code or None,
+                    national_code=row.national_code,
+                    department=row.department,
+                    rank=row.rank or None,
+                    employment=row.employment or None,
+                    email=row.email or None,
+                    mobile=row.mobile or None,
+                    is_active=True,
+                ),
             )
         )
+
+    # دانشکده‌ها در حافظه تطبیق و فقط تازه‌ها یک بار ساخته می‌شوند.
+    faculty_of_row: list[Faculty | None] = [
+        index.get(row.faculty) for row, _teacher in pending
+    ]
+    faculty_of_update: dict[int, Faculty] = {}
+    for update in plan.updates:
+        if not update.incoming.faculty:
+            continue
+        faculty = index.get(update.incoming.faculty)
+        if faculty is not None:
+            faculty_of_update[id(update)] = faculty
+    if index.created:
+        session.add_all(index.created)
+        await session.flush()
+
+    for (_row, teacher), faculty in zip(pending, faculty_of_row, strict=True):
+        if faculty is not None:
+            teacher.faculty_id = faculty.id
+
+    for update in plan.updates:
+        faculty = faculty_of_update.get(id(update))
+        if (
+            faculty is not None
+            and faculty.id is not None
+            and update.teacher.faculty_id != faculty.id
+        ):
+            update.changes["faculty_id"] = faculty.id
+
+    for row, teacher in pending:
+        session.add(teacher)
         result.created += 1
         result.created_names.append(row.name)
 
     for update in plan.updates:
-        if update.incoming.faculty:
-            faculty = await _resolve_faculty(session, update.incoming.faculty, cache)
-            if faculty is not None and update.teacher.faculty_id != faculty.id:
-                update.changes["faculty_id"] = faculty.id
         for field_name, value in update.changes.items():
             setattr(update.teacher, field_name, value)
         session.add(update.teacher)
         result.updated += 1
         result.updated_names.append(update.teacher.name)
+
+    for teacher in plan.deactivations:
+        teacher.is_active = False
+        session.add(teacher)
+        result.deactivated += 1
+        result.deactivated_names.append(teacher.name)
 
     await session.commit()
     return result

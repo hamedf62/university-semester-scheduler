@@ -30,6 +30,12 @@ class Teacher(SQLModel, table=True):
     #: گروه آموزشی در گلستان — برای فیلتر و تخصیص درس به کار می‌رود.
     department: str = Field(default="", index=True)
     faculty_id: Optional[int] = Field(default=None, foreign_key="faculty.id")
+    #: اطلاعات تماس/استخدام از گزارش ۱۱۳۱. فقط با همگام‌سازی گلستان پر می‌شوند
+    #: و مانند `department` اختیاری‌اند؛ رکورد دستی موجود از دست نمی‌رود.
+    rank: Optional[str] = Field(default=None)
+    employment: Optional[str] = Field(default=None)
+    email: Optional[str] = Field(default=None)
+    mobile: Optional[str] = Field(default=None)
     max_sessions_per_week: int = Field(default=20, ge=1, le=40)
     is_active: bool = Field(default=True)
     created_at: datetime = Field(default_factory=utcnow)

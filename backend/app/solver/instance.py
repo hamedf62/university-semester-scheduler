@@ -44,6 +44,8 @@ class Meeting:
     teacher_qualified: bool = True
     #: برای استاد در همین ترم ساعت حضور ثبت شده است.
     teacher_has_windows: bool = True
+    #: استاد در سامانه غیرفعال شده است (مثلاً در آخرین دریافت گلستان نیامده).
+    teacher_inactive: bool = False
 
 
 @dataclass(frozen=True)

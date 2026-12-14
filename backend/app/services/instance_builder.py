@@ -135,6 +135,7 @@ async def build_instance(session: AsyncSession, project_id: int) -> Instance:
                     if section.teacher_id
                     else True,
                     teacher_has_windows=bool(windows.get(section.teacher_id or 0)),
+                    teacher_inactive=bool(teacher is not None and not teacher.is_active),
                 )
             )
 

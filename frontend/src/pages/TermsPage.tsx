@@ -1,18 +1,34 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type Term, type TermInput } from "../lib/api";
 import { JalaliDatePicker } from "../components/JalaliDatePicker";
+import { GolestanSyncDialog } from "../components/GolestanSyncDialog";
+import { canSyncGolestan, useMe } from "../lib/roles";
 
 const empty = (): TermInput => ({
   code: "", start_date_jalali: "", end_date_jalali: "", total_weeks: 16, is_active: true
 });
 
 export function TermsPage() {
+  const me = useMe();
   const queryClient = useQueryClient();
   const [form, setForm] = useState<TermInput>(empty());
   const [error, setError] = useState<string | null>(null);
+  const [showGolestan, setShowGolestan] = useState(false);
 
   const terms = useQuery({ queryKey: ["terms"], queryFn: api.terms });
+
+  /**
+   * کد ترم گلستان برای گزارش ۱۲۴۸: ترمی که در فرم نوشته شده، وگرنه
+   * جدیدترین نیمسال ثبت‌شده. گزارش ۱۲۴۸ همیشه برای یک ترم است و بدون
+   * کد ترم، کاتالوگ هم‌گام نمی‌شود.
+   */
+  const termCode = useMemo(() => {
+    const typed = form.code.trim();
+    if (typed) return typed;
+    return terms.data?.[0]?.code ?? "";
+  }, [form.code, terms.data]);
+
   const save = useMutation({
     mutationFn: () => api.createTerm(form),
     onSuccess: async () => {
@@ -32,7 +48,20 @@ export function TermsPage() {
 
   return (
     <section className="space-y-6">
-      <h1 className="text-2xl font-bold">نیمسال‌های تحصیلی</h1>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">نیمسال‌های تحصیلی</h1>
+          <p className="text-sm text-base-content/60">
+            پیش از تعریف ترم، اساتید و کاتالوگ دروس/کلاس‌ها را از گلستان بگیرید تا
+            انتخاب دروس قابل ارائه و برنامه‌ریزی روی دادهٔ کامل انجام شود.
+          </p>
+        </div>
+        {canSyncGolestan(me) && (
+          <button className="btn btn-outline btn-sm" onClick={() => setShowGolestan(true)}>
+            دریافت داده از گلستان
+          </button>
+        )}
+      </div>
 
       <div className="card bg-base-100 shadow p-6 grid gap-4 md:grid-cols-2">
         <label className="form-control">
@@ -78,6 +107,15 @@ export function TermsPage() {
           </tbody>
         </table>
       </div>
+
+      <GolestanSyncDialog
+        open={showGolestan}
+        onClose={() => setShowGolestan(false)}
+        term={termCode}
+        onApplied={async () => {
+          await queryClient.invalidateQueries({ queryKey: ["terms"] });
+        }}
+      />
     </section>
   );
 }

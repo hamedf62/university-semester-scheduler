@@ -1,3 +1,9 @@
+"""حساب کاربری اساتید هنگام همگام‌سازی گلستان + مرز نقش‌ها.
+
+همگام‌سازی گلستان یک عملیات تعریف ترم جدید است و فقط «مدیر سامانه» (scheduler)
+اجازهٔ آن را دارد؛ مدیر آموزش و کارشناس گروه باید ۴۰۳ بگیرند.
+"""
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -14,25 +20,28 @@ def _patch(monkeypatch):
     monkeypatch.setenv("GOLESTAN_PASS", "p")
 
 
-def test_education_admin_can_sync_and_accounts_are_created(education_client, monkeypatch):
+def test_scheduler_syncs_and_accounts_are_created(scheduler_client, monkeypatch):
     _patch(monkeypatch)
-    preview = education_client.post("/api/teachers/golestan/sync", json={})
+    preview = scheduler_client.post("/api/teachers/golestan/sync", json={})
     assert preview.status_code == 200, preview.text
     assert preview.json()["accounts"] is None
 
-    applied = education_client.post("/api/teachers/golestan/sync", json={"apply": True})
+    applied = scheduler_client.post("/api/teachers/golestan/sync", json={"apply": True})
     assert applied.status_code == 200, applied.text
     created = applied.json()["accounts"]["created"]
     assert created >= 1
 
     # idempotent: second upsert creates nothing new
-    again = education_client.post("/api/teachers/golestan/sync", json={"apply": True})
+    again = scheduler_client.post("/api/teachers/golestan/sync", json={"apply": True})
     assert again.json()["accounts"]["created"] == 0
 
 
-def test_expert_cannot_sync(expert_client, monkeypatch):
+@pytest.mark.parametrize("fixture", ["education_client", "expert_client"])
+def test_only_scheduler_may_sync(fixture, request, monkeypatch):
     _patch(monkeypatch)
-    assert expert_client.post("/api/teachers/golestan/sync", json={"apply": True}).status_code == 403
+    client = request.getfixturevalue(fixture)
+    assert client.post("/api/teachers/golestan/sync", json={}).status_code == 403
+    assert client.get("/api/teachers/golestan/status").status_code == 403
 
 
 def test_teacher_logs_in_with_national_code_and_changes_password(

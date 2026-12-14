@@ -35,32 +35,63 @@ export interface Teacher {
   id: number; first_name: string; last_name: string; name: string;
   code: string | null; national_code: string | null; department?: string | null;
   faculty_id: number | null;
+  rank?: string | null; employment?: string | null;
+  email?: string | null; mobile?: string | null;
   max_sessions_per_week: number; is_active: boolean;
 }
 export interface TeacherInput {
   first_name: string; last_name: string; code?: string | null;
   national_code?: string | null; department?: string | null; faculty_id?: number | null;
+  rank?: string | null; employment?: string | null;
+  email?: string | null; mobile?: string | null;
   max_sessions_per_week?: number; is_active?: boolean;
 }
 export interface GolestanStatus {
   configured: boolean; url: string; sec_configured: boolean;
   proxy: string | null; teachers_in_database: number; hint: string;
 }
+export interface GolestanCounts {
+  creates: number; updates: number; unchanged: number; sources: number; conflicts: number;
+  deactivations?: number;
+}
+export interface GolestanResult {
+  created: number; updated: number; unchanged: number;
+  deactivated?: number; skipped: number; conflicts: number;
+  created_names?: string[]; updated_names?: string[];
+  deactivated_names?: string[];
+}
+export interface GolestanCatalogCounts {
+  courses_creates: number; courses_updates: number; courses_unchanged: number;
+  rooms_creates: number; rooms_updates: number; rooms_unchanged: number;
+  conflicts: number;
+}
+export interface GolestanCatalogResult {
+  courses_created: number; courses_updated: number;
+  rooms_created: number; rooms_updated: number; conflicts: number;
+  created_courses?: string[]; created_rooms?: string[];
+}
 export interface GolestanSync {
   mode: "preview" | "apply"; fetched: number;
-  plan: { sources: number; creates: number; updates: number; unchanged: number; conflicts: number } | null;
-  result: { created: number; updated: number; unchanged: number; skipped: number; conflicts: number } | null;
+  plan: GolestanCounts | null;
+  result: GolestanResult | null;
   accounts: { created: number; existing: number; conflicts: string[] } | null;
+  catalog_plan: GolestanCatalogCounts | null;
+  catalog_result: GolestanCatalogResult | null;
   conflicts: string[]; skipped: string[];
 }
 /** گزارش ۱۱۳۱ چند دقیقه طول می‌کشد؛ کار در پس‌زمینه اجرا و این وضعیت خوانده می‌شود. */
-export interface GolestanJob {
+export interface GolestanJob extends GolestanSync {
+  job_id?: string;
   status: "queued" | "running" | "done" | "failed";
   started_at: string; finished_at: string | null; message: string;
-  mode: "preview" | "apply"; fetched: number;
-  plan: GolestanSync["plan"]; result: GolestanSync["result"];
-  accounts: GolestanSync["accounts"];
-  conflicts: string[]; skipped: string[];
+  stage: string; progress: number; catalog: boolean;
+}
+export interface GolestanSyncRequest {
+  apply: boolean;
+  catalog?: boolean;
+  term?: string;
+  faculty?: string;
+  department?: string;
 }
 export interface TeacherOverview extends Teacher {
   course_ids: number[]; temporary_code: boolean; sections: number; terms: number;
@@ -286,19 +317,26 @@ export const api = {
     request<void>(`/terms/${projectId}/courses/${courseId}/teachers`, {
       method: "PUT", body: JSON.stringify({ teacher_ids: teacherIds })
     }),
-  teacherOverview: (q = "") =>
-    request<TeacherOverview[]>(`/teachers/overview${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  teacherOverview: (params: { q?: string; project_id?: number; active?: boolean } = {}) => {
+    const search = new URLSearchParams();
+    if (params.q) search.set("q", params.q);
+    if (params.project_id) search.set("project_id", String(params.project_id));
+    if (params.active !== undefined) search.set("active", String(params.active));
+    const qs = search.toString();
+    return request<TeacherOverview[]>(`/teachers/overview${qs ? `?${qs}` : ""}`);
+  },
   createTeacher: (body: TeacherInput) =>
     request<Teacher>("/teachers", { method: "POST", body: JSON.stringify(body) }),
   updateTeacher: (id: number, body: TeacherInput) =>
     request<Teacher>(`/teachers/${id}`, { method: "PUT", body: JSON.stringify(body) }),
   deleteTeacher: (id: number) => request<void>(`/teachers/${id}`, { method: "DELETE" }),
   golestanStatus: () => request<GolestanStatus>("/teachers/golestan/status"),
-  syncGolestan: (apply: boolean) =>
+  syncGolestan: (body: GolestanSyncRequest) =>
     request<GolestanSync | GolestanJob>("/teachers/golestan/sync", {
-      method: "POST", body: JSON.stringify({ apply, background: true })
+      method: "POST", body: JSON.stringify({ ...body, background: true })
     }),
-  golestanJob: () => request<GolestanJob>("/teachers/golestan/sync"),
+  golestanJob: (jobId?: string) =>
+    request<GolestanJob>(`/teachers/golestan/sync${jobId ? `/${jobId}` : ""}`),
 
   projectTeachers: (projectId: number) =>
     request<ProjectTeacher[]>(`/projects/${projectId}/teachers`),

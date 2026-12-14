@@ -35,6 +35,10 @@ class TeacherRead(ORMModel):
     national_code: Optional[str] = None
     department: str = ""
     faculty_id: Optional[int] = None
+    rank: Optional[str] = None
+    employment: Optional[str] = None
+    email: Optional[str] = None
+    mobile: Optional[str] = None
     max_sessions_per_week: int
     is_active: bool
 
@@ -51,6 +55,11 @@ class TeacherWrite(BaseModel):
     national_code: Optional[str] = None
     department: Optional[str] = None
     faculty_id: Optional[int] = None
+    #: اطلاعات تکمیلی گزارش ۱۱۳۱ گلستان؛ برای ورود دستی هم اختیاری‌اند.
+    rank: Optional[str] = None
+    employment: Optional[str] = None
+    email: Optional[str] = None
+    mobile: Optional[str] = None
     max_sessions_per_week: int = 20
     is_active: bool = True
 
