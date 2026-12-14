@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.services.golestan import GolestanOffering, parse_teachers
+from app.services.golestan import GolestanOffering, golestan_term_code, parse_teachers
 from tests.test_golestan_teachers import SAMPLE_XML
 
 OFFERING = GolestanOffering(
@@ -107,6 +107,57 @@ def test_catalog_failure_keeps_the_teacher_sync(scheduler_client, monkeypatch):
     assert body["plan"]["creates"] == 3
     assert body["catalog_plan"] is None
     assert any("۱۲۴۸" in line for line in body["conflicts"])
+
+
+def test_catalog_term_is_translated_for_golestan(scheduler_client, monkeypatch):
+    """کد ترم سامانه به کد گلستان تبدیل می‌شود؛ وگرنه ۱۲۴۸ بی‌صدا خالی است."""
+    seen: list[str] = []
+
+    async def recording_offerings(settings, *, term="", faculty="", department=""):
+        seen.append(term)
+        return [OFFERING]
+
+    _patch(monkeypatch)
+    monkeypatch.setattr("app.api.teachers.fetch_offerings", recording_offerings)
+    preview = scheduler_client.post(
+        "/api/teachers/golestan/sync", json={"catalog": True, "term": "1405-1"}
+    )
+    assert preview.status_code == 200, preview.text
+    assert seen == ["4051"]
+
+
+def test_catalog_empty_response_is_reported_not_silent(scheduler_client, monkeypatch):
+    """ترمِ ناشناخته پاسخ خالی می‌دهد؛ این باید در تعارض‌ها دیده شود."""
+    _patch(monkeypatch)
+
+    async def empty_offerings(settings, *, term="", faculty="", department=""):
+        return []
+
+    monkeypatch.setattr("app.api.teachers.fetch_offerings", empty_offerings)
+    preview = scheduler_client.post(
+        "/api/teachers/golestan/sync", json={"catalog": True, "term": "1405-1"}
+    )
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["catalog_plan"] is None
+    assert any("4051" in line for line in body["conflicts"]), body["conflicts"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "want"),
+    [
+        ("1405-1", "4051"),
+        ("1404-2", "4042"),
+        ("1399-1", "3991"),
+        ("4051", "4051"),
+        ("14051", "4051"),
+        ("1405/1", "4051"),
+        ("", ""),
+        ("n/a", "n/a"),
+    ],
+)
+def test_golestan_term_code(raw, want):
+    assert golestan_term_code(raw) == want
 
 
 @pytest.mark.parametrize("fixture", ["education_client", "expert_client"])

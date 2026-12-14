@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +32,22 @@ DEFAULT_CAPACITY_HEADROOM = 5
 #: کلاس‌های بزرگ (سالن/آمفی) حداقل این ظرفیت را می‌گیرند.
 HALL_FLOOR = 80
 ROOM_FLOOR = 20
+
+#: `1212268_01` → `1212268`؛ همان قاعدهٔ فایل ورودی (کد درس پیش از `_`).
+_COURSE_CODE_RE = re.compile(r"^\s*(\d+)(?:[_-].*)?$")
+
+
+def course_code(course_group: str) -> str:
+    """کد درس را از «شماره_گروه» گزارش ۱۲۴۸ جدا می‌کند.
+
+    کد بدون جداکننده (`1212268`) دست‌نخورده می‌ماند. ورودی بدون شمارهٔ
+    ابتدایی برمی‌گردد تا هیچ درسی بی‌دلیل حذف نشود.
+    """
+    text = normalise(course_group)
+    if not text:
+        return ""
+    match = _COURSE_CODE_RE.match(text)
+    return match.group(1) if match else text
 
 
 @dataclass
@@ -90,13 +107,18 @@ class CatalogPlan:
 def _course_specs(rows: list[GolestanOffering]) -> dict[str, dict]:
     """یک مشخصات برای هر کد درس؛ جمعیت و مکان برای ظرفیت کلاس جدا جمع می‌شود.
 
+    `course_group` در گزارش ۱۲۴۸ همان «شماره_گروه» است (`1212268_01`): بخش
+    عددیِ پیش از `_` کد درس است و پس از آن شمارهٔ گروه. اگر کلید را عیناً
+    نگه داریم، برای هر گروه یک درس جدا ساخته می‌شود (۳٬۰۴۵ «درس» برای ۴٬۳۸۶
+    نام تکراری). همان قاعدهٔ فایل ورودی اینجا هم به‌کار می‌رود.
+
     یک درس چند گروه/ترم دارد؛ اولین ردیف نام و واحد را می‌دهد و اگر ردیف
     دیگری نام کامل‌تری داشت همان نگه داشته می‌شود. ظرفیت کلاس از *بیشترین*
     جمعیت استفاده می‌کند تا کلاسی که یک گروه ۵۵ نفره داشته با ۲۵ ساخته نشود.
     """
     specs: dict[str, dict] = {}
     for row in rows:
-        code = normalise(row.course_group)
+        code = course_code(row.course_group)
         if not code:
             continue
         name = normalise(row.course_name)
@@ -178,8 +200,9 @@ def plan_catalog(
             changes["units_practical"] = spec["units_practical"]
         if spec["department"] and existing.department != spec["department"]:
             changes["department"] = spec["department"]
-        if spec["faculty"]:
-            changes["_faculty"] = spec["faculty"]
+        # دانشکدهٔ درس‌های موجود عمداً بازنویسی نمی‌شود: فایل ورودی/مدیر آموزش
+        # آن را آگاهانه تعیین کرده و تغییر گروهیِ آن می‌تواند نمای گروه‌ها و
+        # دسترسی‌ها را جابه‌جا کند. دانشکده فقط برای درس تازه ست می‌شود.
         if changes:
             plan.courses_updated.append(
                 PlannedCourse(

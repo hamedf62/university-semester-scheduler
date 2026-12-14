@@ -469,6 +469,33 @@ class GolestanOffering:
     degree_name: str = ""
 
 
+#: کد ترم گلستان یک عددِ چهاررقمی است: ۱۴۰۵-۱ → `4051`، ۱۴۰۴-۲ → `4042`.
+#: رقم اول، رقم دومِ سال شمسی است (۱۴xx → ۴، ۱۳xx → ۳). گزارش ۱۲۴۸ با هر
+#: چیز دیگری (مثل `1405-1`) پاسخ خالی برمی‌گرداند، بدون هیچ خطایی؛ پس تبدیل
+#: باید صریح و آزمون‌شده باشد.
+_TERM_CODE_FULL_RE = re.compile(r"^\s*1([34])(\d{2})\s*[-_/]?\s*0?([12])\s*$")
+_TERM_CODE_SHORT_RE = re.compile(r"^\s*([34]\d{3})\s*$")
+
+
+def golestan_term_code(term: str) -> str:
+    """کد ترم سامانه (`1405-1`) را به کد ترم گزارش ۱۲۴۸ (`4051`) تبدیل می‌کند.
+
+    کدهای از پیش کوتاه‌شده (`4051`) دست‌نخورده برمی‌گردند تا فراخوان بتواند
+    مستقیم کد گلستان را بدهد. ورودی ناشناخته بدون تغییر برمی‌گردد و تصمیم
+    دربارهٔ خالی‌بودن/خطا به فراخوان واگذار می‌شود.
+    """
+    text = str(term or "").strip()
+    if not text:
+        return ""
+    if _TERM_CODE_SHORT_RE.match(text):
+        return text
+    match = _TERM_CODE_FULL_RE.match(text)
+    if match is None:
+        return text
+    century, year, half = match.groups()
+    return f"{century}{year}{half}"
+
+
 def build_offerings_pub_xml(
     *, term: str = "", faculty: str = "", department: str = ""
 ) -> str:

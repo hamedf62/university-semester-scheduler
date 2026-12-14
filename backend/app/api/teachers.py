@@ -32,6 +32,7 @@ from app.services.golestan import (
     apply_plan,
     fetch_offerings,
     fetch_teachers,
+    golestan_term_code,
     mask_proxy,
     plan_sync,
 )
@@ -785,7 +786,11 @@ async def _sync_now(
     catalog_plan = None
     if payload.catalog:
         report(stage="catalog", progress=0.5, message="در حال دریافت گزارش ۱۲۴۸ (دروس)…")
-        term = (payload.term or "").strip() or await _latest_term_code(session)
+        # کد ترم سامانه (۱۴۰۵-۱) در گزارش ۱۲۴۸ معنا ندارد؛ گِلستان آن را
+        # `4051` می‌خواهد و برای هر مقدار دیگر بی‌صدا پاسخ خالی می‌دهد.
+        term = golestan_term_code(
+            (payload.term or "").strip() or await _latest_term_code(session)
+        )
         if not term:
             conflicts.append(
                 "همگام‌سازی دروس انجام نشد: کد ترم گلستان معلوم نیست. یک نیمسال تعریف "
@@ -799,9 +804,17 @@ async def _sync_now(
                     faculty=payload.faculty or "",
                     department=payload.department or "",
                 )
-                courses = list((await session.execute(select(Course))).scalars().all())
-                rooms = list((await session.execute(select(Classroom))).scalars().all())
-                catalog_plan = plan_catalog(offers, courses, rooms)
+                if offers:
+                    courses = list((await session.execute(select(Course))).scalars().all())
+                    rooms = list((await session.execute(select(Classroom))).scalars().all())
+                    catalog_plan = plan_catalog(offers, courses, rooms)
+                else:
+                    # گزارش برای کد ترم ناشناخته یا ترمِ بدون ارائه، پاسخ خالی
+                    # می‌دهد: این «همگام» نیست، «هیچ‌چیز پیدا نشد» است.
+                    conflicts.append(
+                        f"گزارش ۱۲۴۸ برای ترم {term} هیچ گروه درسی‌ای برنگرداند؛ "
+                        "کد ترم را بررسی کنید."
+                    )
             except GolestanError as exc:
                 # شکست گزارش ۱۲۴۸ نباید همگام‌سازی اساتید را از بین ببرد.
                 conflicts.append(f"دریافت کاتالوگ (گزارش ۱۲۴۸) ناموفق بود: {exc}")

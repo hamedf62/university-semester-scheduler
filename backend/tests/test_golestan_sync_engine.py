@@ -24,6 +24,7 @@ from app.services.golestan_catalog import (
     PlannedCourse,
     PlannedRoom,
     apply_catalog,
+    course_code,
     plan_catalog,
 )
 from app.services.import_offerings import places_of
@@ -220,6 +221,40 @@ def test_plan_catalog_keeps_manual_course_units_in_sync():
     assert updated.changes["name"] == "مبانی مدیریت"
     assert updated.changes["units"] == 3
     assert updated.changes["units_practical"] == 1
+
+
+def test_catalog_splits_the_section_suffix_from_the_course_code():
+    """«۱۲۱۲۲۶۸_۰۱» یک درس است، نه یک درس برای هر گروه."""
+    assert course_code("1212268_01") == "1212268"
+    assert course_code("1212268-02") == "1212268"
+    assert course_code("1212268") == "1212268"
+
+    rows = [
+        GolestanOffering(
+            course_group="1212268_01", course_name="مهندسی اینترنت",
+            units_total="3", units_practical="0", faculty_name="فنی و مهندسی",
+            dept_name="کامپیوتر",
+        ),
+        GolestanOffering(
+            course_group="1212268_02", course_name="مهندسی اینترنت",
+            units_total="3", units_practical="0", faculty_name="فنی و مهندسی",
+            dept_name="کامپیوتر",
+        ),
+    ]
+    plan = plan_catalog(rows, [], [])
+    assert [course.code for course in plan.courses_created] == ["1212268"]
+
+
+def test_catalog_does_not_reassign_the_faculty_of_existing_courses():
+    """دانشکدهٔ درس موجود دستی/ورودی است و با همگام‌سازی جابه‌جا نمی‌شود."""
+    existing = Course(
+        code="12345", name="مبانی مدیریت", units=3, units_practical=1,
+        required_room_type="normal", min_population=1, max_population=80,
+        department="مدیریت", faculty_id=None,
+    )
+    plan = plan_catalog([ROW], [existing], [])
+    assert plan.courses_updated == []
+    assert plan.courses_unchanged == 1
 
 
 def test_plan_catalog_only_grows_room_capacity():

@@ -187,7 +187,7 @@ export function GolestanSyncDialog({
               value={termCode}
               onChange={(event) => { setTermCode(event.target.value); resetPreview(); }}
               placeholder={term || "جدیدترین نیمسال"}
-              title="خالی بگذارید تا جدیدترین نیمسال سامانه استفاده شود"
+              title="کد ترم سامانه (۱۴۰۵-۱) یا کد گلستان (4051)؛ هر دو پذیرفته است"
             />
           </label>
           <label className="form-control">
