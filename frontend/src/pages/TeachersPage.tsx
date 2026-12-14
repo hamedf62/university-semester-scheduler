@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  api, type Course, type Faculty, type GolestanSync, type TeacherInput, type TeacherOverview
+  api, type Course, type Faculty, type GolestanJob, type GolestanSync, type TeacherInput,
+  type TeacherOverview
 } from "../lib/api";
 import { CourseTeacherDndBoard } from "../components/CourseTeacherDndBoard";
 import { fa } from "../lib/format";
@@ -186,31 +187,70 @@ export function TeachersPage() {
     return pattern ? all.filter((c) => fold(`${c.name} ${c.code}`).includes(pattern)) : all;
   }, [courses.data, courseNeedle]);
 
+  const [glJob, setGlJob] = useState<GolestanJob | null>(null);
+
   const golestanStatus = useQuery({
     queryKey: ["golestan-status"],
     queryFn: () => api.golestanStatus(),
     enabled: editable
   });
 
+  // گزارش ۱۱۳۱ کامل چند دقیقه طول می‌کشد؛ کار در پس‌زمینه اجرا می‌شود و
+  // پیشرفتش با همین کلید خوانده می‌شود تا مرورگر/پروکسی قطع نشود.
+  const golestanJob = useQuery({
+    queryKey: ["golestan-job"],
+    queryFn: () => api.golestanJob(),
+    enabled: false,
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status === "queued" || status === "running" ? 3000 : false;
+    }
+  });
+
+  useEffect(() => {
+    const job = golestanJob.data;
+    if (!job) return;
+    setGlJob(job);
+    if (job.status === "done") {
+      setGlResult({
+        mode: job.mode,
+        fetched: job.fetched,
+        plan: job.plan,
+        result: job.result,
+        accounts: job.accounts,
+        conflicts: job.conflicts,
+        skipped: job.skipped
+      });
+      if (job.mode === "apply") {
+        setNotice(
+          `گلستان اعمال شد: ${fa(job.result?.created ?? 0)} استاد جدید و ` +
+          `${fa(job.result?.updated ?? 0)} به‌روزرسانی.`
+        );
+        void refresh();
+      }
+    }
+  }, [golestanJob.data]);
+
   const golestan = useMutation({
     mutationFn: (apply: boolean) => api.syncGolestan(apply),
     onSuccess: async (data) => {
-      setGlResult(data);
-      if (data.mode === "apply") {
-        setNotice(
-          `گلستان اعمال شد: ${fa(data.result?.created ?? 0)} استاد جدید و ` +
-          `${fa(data.result?.updated ?? 0)} به‌روزرسانی.`
-        );
-        await refresh();
+      if ("status" in data) {
+        setGlJob(data);
+        await golestanJob.refetch();
+      } else {
+        setGlResult(data);
       }
     }
   });
 
   const openGolestan = () => {
     setGlResult(null);
+    setGlJob(null);
     golestan.reset();
     golestanRef.current?.showModal();
   };
+
+  const glRunning = golestan.isPending || glJob?.status === "queued" || glJob?.status === "running";
 
   return (
     <section className="space-y-5">
@@ -597,7 +637,7 @@ export function TeachersPage() {
             </div>
           )}
 
-          {glResult && (
+          {glResult && glResult.plan && (
             <div className="mt-3 space-y-2">
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <Stat label="دریافت‌شده" value={fa(glResult.fetched)} />
@@ -637,17 +677,17 @@ export function TeachersPage() {
             <button
               className="btn btn-outline btn-sm"
               onClick={() => golestan.mutate(false)}
-              disabled={golestan.isPending || !golestanStatus.data?.configured}
+              disabled={glRunning || !golestanStatus.data?.configured}
             >
-              {golestan.isPending && glResult === null ? "در حال دریافت…" : "پیش‌نمایش"}
+              {glRunning && glResult === null ? "در حال دریافت…" : "پیش‌نمایش"}
             </button>
             <button
               className="btn btn-primary btn-sm"
               onClick={() => golestan.mutate(true)}
               disabled={
-                golestan.isPending || !golestanStatus.data?.configured ||
+                glRunning || !golestanStatus.data?.configured ||
                 glResult === null || glResult.mode === "apply" ||
-                glResult.plan.creates + glResult.plan.updates === 0
+                !glResult.plan || glResult.plan.creates + glResult.plan.updates === 0
               }
             >
               اعمال روی پایگاه‌داده

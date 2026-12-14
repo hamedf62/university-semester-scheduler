@@ -1,6 +1,7 @@
 **
 !package.json
 !package-lock.json
+!pnpm-lock.yaml
 !vite.config.ts
 !tsconfig.json
 !index.html

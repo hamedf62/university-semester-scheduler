@@ -48,9 +48,18 @@ export interface GolestanStatus {
 }
 export interface GolestanSync {
   mode: "preview" | "apply"; fetched: number;
-  plan: { sources: number; creates: number; updates: number; unchanged: number; conflicts: number };
+  plan: { sources: number; creates: number; updates: number; unchanged: number; conflicts: number } | null;
   result: { created: number; updated: number; unchanged: number; skipped: number; conflicts: number } | null;
   accounts: { created: number; existing: number; conflicts: string[] } | null;
+  conflicts: string[]; skipped: string[];
+}
+/** گزارش ۱۱۳۱ چند دقیقه طول می‌کشد؛ کار در پس‌زمینه اجرا و این وضعیت خوانده می‌شود. */
+export interface GolestanJob {
+  status: "queued" | "running" | "done" | "failed";
+  started_at: string; finished_at: string | null; message: string;
+  mode: "preview" | "apply"; fetched: number;
+  plan: GolestanSync["plan"]; result: GolestanSync["result"];
+  accounts: GolestanSync["accounts"];
   conflicts: string[]; skipped: string[];
 }
 export interface TeacherOverview extends Teacher {
@@ -286,9 +295,10 @@ export const api = {
   deleteTeacher: (id: number) => request<void>(`/teachers/${id}`, { method: "DELETE" }),
   golestanStatus: () => request<GolestanStatus>("/teachers/golestan/status"),
   syncGolestan: (apply: boolean) =>
-    request<GolestanSync>("/teachers/golestan/sync", {
-      method: "POST", body: JSON.stringify({ apply })
+    request<GolestanSync | GolestanJob>("/teachers/golestan/sync", {
+      method: "POST", body: JSON.stringify({ apply, background: true })
     }),
+  golestanJob: () => request<GolestanJob>("/teachers/golestan/sync"),
 
   projectTeachers: (projectId: number) =>
     request<ProjectTeacher[]>(`/projects/${projectId}/teachers`),

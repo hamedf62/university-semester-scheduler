@@ -29,9 +29,10 @@ services:
       GOLESTAN_LOGIN: ${GOLESTAN_LOGIN:-}
       GOLESTAN_PASS: ${GOLESTAN_PASS:-}
       GOLESTAN_SEC_1131: ${GOLESTAN_SEC_1131:-}
-      GOLESTAN_SEC: ${GOLESTAN_SEC:-}
+      GOLESTAN_SEC: ${GOLESTAN_SEC:-${GOLESTAN_SEC_1131:-}}
+      GOLESTAN_SEC_1248: ${GOLESTAN_SEC_1248:-}
       GOLESTAN_PROXY: ${GOLESTAN_PROXY:-}
-      GOLESTAN_TIMEOUT: ${GOLESTAN_TIMEOUT:-180}
+      GOLESTAN_TIMEOUT: ${GOLESTAN_TIMEOUT:-300}
       GOLESTAN_COOKIES: ${GOLESTAN_COOKIES:-}
     command: [sh, -ec, 'alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --forwarded-allow-ips=*']
     cap_drop: [ALL]

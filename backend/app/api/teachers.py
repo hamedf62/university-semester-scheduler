@@ -1,11 +1,14 @@
-from typing import List, Optional
+import asyncio
+from datetime import UTC, datetime
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import func, or_
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import delete, select
 
+from app.db import engine as session_engine
 from app.db import get_session
 from app.models import (
     Project,
@@ -95,7 +98,7 @@ def _scope_payload(user: User, identity: dict, faculty_id: int | None) -> int | 
     return faculty_id
 
 
-@router.get("/overview", response_model=List[TeacherOverview])
+@router.get("/overview", response_model=list[TeacherOverview])
 async def teacher_overview(
     q: Optional[str] = None,
     faculty_id: Optional[int] = None,
@@ -316,7 +319,7 @@ async def ensure_project_teacher(session: AsyncSession, project_id: int, teacher
         session.add(ProjectTeacher(project_id=project_id, teacher_id=teacher_id))
 
 
-@router.get("/{teacher_id}/availability", response_model=List[AvailabilityWindow])
+@router.get("/{teacher_id}/availability", response_model=list[AvailabilityWindow])
 async def get_availability(
     teacher_id: int, project_id: int, session: AsyncSession = Depends(get_session)
 ):
@@ -345,7 +348,7 @@ async def _require_availability_access(session, user: User, teacher_id: int) -> 
 async def replace_availability(
     teacher_id: int,
     project_id: int,
-    windows: List[AvailabilityWindow],
+    windows: list[AvailabilityWindow],
     user: User = Depends(current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -382,7 +385,7 @@ async def set_windows(session, teacher_id: int, project_id: int, windows) -> Non
         )
 
 
-@router.get("/{teacher_id}/courses", response_model=List[int])
+@router.get("/{teacher_id}/courses", response_model=list[int])
 async def get_teacher_courses(
     teacher_id: int,
     project_id: int,
@@ -400,7 +403,7 @@ async def get_teacher_courses(
 async def replace_teacher_courses(
     teacher_id: int,
     project_id: int,
-    course_ids: List[int],
+    course_ids: list[int],
     user: User = Depends(current_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -463,16 +466,38 @@ class GolestanSyncRequest(BaseModel):
     apply: bool = False
     faculty: str | None = None
     department: str | None = None
+    background: bool = False
+
+
+#: وضعیت کار پس‌زمینهٔ همگام‌سازی، به ازای هر کاربر وب‌سرویس. فرایند تک‌کاره
+#: است، پس یک نگاشت ساده برای تکرارِ هم‌زمان و نظارت کافی است.
+GOLESTAN_JOBS: dict[str, dict] = {}
 
 
 class GolestanSyncResponse(BaseModel):
     mode: str
-    fetched: int
-    plan: dict
+    fetched: int = 0
+    plan: dict | None = None
     result: dict | None = None
     accounts: dict | None = None
-    conflicts: List[str] = []
-    skipped: List[str] = []
+    conflicts: list[str] = []
+    skipped: list[str] = []
+
+
+class GolestanJobState(BaseModel):
+    """وضعیت کار پس‌زمینهٔ همگام‌سازی (برای نظارت در رابط کاربری)."""
+
+    status: str
+    started_at: datetime
+    finished_at: datetime | None = None
+    message: str = ""
+    mode: str = "preview"
+    fetched: int = 0
+    plan: dict | None = None
+    result: dict | None = None
+    accounts: dict | None = None
+    conflicts: list[str] = []
+    skipped: list[str] = []
 
 
 @router.get("/golestan/status", response_model=GolestanStatus)
@@ -496,7 +521,11 @@ async def golestan_status(session: AsyncSession = Depends(get_session)):
     )
 
 
-@router.post("/golestan/sync", response_model=GolestanSyncResponse)
+@router.post(
+    "/golestan/sync",
+    response_model=GolestanSyncResponse | GolestanJobState,
+    responses={400: {"description": "خطای گلستان"}},
+)
 async def golestan_sync(
     payload: GolestanSyncRequest,
     user: User = Depends(syncer),
@@ -506,16 +535,95 @@ async def golestan_sync(
 
     بدون `apply` فقط تفاوت‌ها گزارش می‌شوند؛ رکوردی حذف نمی‌شود و
     `max_sessions_per_week`/`is_active` هم تغییر نمی‌کنند.
+
+    `background=True` برای گزارش ۱۱۳۱ کامل است: تولید پاسخ چند دقیقه طول
+    می‌کشد و پروکسی/مرورگر پیش از آن قطع می‌شود. در این حالت کار در پس‌زمینه
+    اجرا و پیشرفتش از `GET /golestan/sync` خوانده می‌شود.
     """
     settings = GolestanSettings.from_env()
     if not settings.configured:
         raise HTTPException(
             503,
-            "نام کاربری/رمز وب‌سرویس گلستان تنظیم نشده است؛ "
-            "GOLESTAN_LOGIN و GOLESTAN_PASS را در /etc/university-scheduler.env "
-            "(برای سرویس) یا backend/.env (برای خط فرمان) بگذارید.",
+            "نام کاربری/رمز وب‌سرویس گلستان تنظیم نشده است؛ GOLESTAN_LOGIN و "
+            "GOLESTAN_PASS را در فایل محیط سرویس (runtime.env) بگذارید و سرویس را "
+            "دوباره اجرا کنید.",
         )
 
+    if payload.background:
+        state = GOLESTAN_JOBS.get(settings.login or "-")
+        if state and state["status"] == "running":
+            return _job_response(state)
+        state = {
+            "status": "queued",
+            "started_at": datetime.now(UTC),
+            "finished_at": None,
+            "message": "",
+            "mode": "apply" if payload.apply else "preview",
+            "fetched": 0,
+            "plan": None,
+            "result": None,
+            "accounts": None,
+            "conflicts": [],
+            "skipped": [],
+        }
+        GOLESTAN_JOBS[settings.login or "-"] = state
+        asyncio.create_task(_run_sync_job(settings, payload))
+        return _job_response(state)
+
+    return await _sync_now(settings, payload, session)
+
+
+def _job_response(state: dict) -> dict:
+    return dict(state)
+
+
+async def _run_sync_job(settings: GolestanSettings, payload: GolestanSyncRequest) -> None:
+    """کار پس‌زمینه: نشست اختصاصی خودش را می‌سازد؛ نشست درخواست بسته شده است."""
+    state = GOLESTAN_JOBS[settings.login or "-"]
+    factory = async_sessionmaker(session_engine, expire_on_commit=False)
+    try:
+        state["status"] = "running"
+        state["message"] = "در حال دریافت فهرست اساتید از گلستان…"
+        async with factory() as session:
+            response = await _sync_now(settings, payload, session)
+        state.update(
+            status="done",
+            finished_at=datetime.now(UTC),
+            message=f"{response.fetched} استاد دریافت شد.",
+            fetched=response.fetched,
+            plan=response.plan,
+            result=response.result,
+            accounts=response.accounts,
+            conflicts=response.conflicts,
+            skipped=response.skipped,
+        )
+    except GolestanError as exc:
+        state.update(status="failed", finished_at=datetime.now(UTC), message=str(exc))
+    except Exception as exc:  # noqa: BLE001 - وضعیت باید همیشه بسته شود
+        state.update(
+            status="failed",
+            finished_at=datetime.now(UTC),
+            message=f"خطای غیرمنتظره: {type(exc).__name__}: {exc}",
+        )
+
+
+@router.get("/golestan/sync", response_model=GolestanJobState)
+async def golestan_sync_status(
+    user: User = Depends(syncer),
+):
+    """آخرین وضعیت کار همگام‌سازی اساتید."""
+    settings = GolestanSettings.from_env()
+    state = GOLESTAN_JOBS.get(settings.login or "-")
+    if state is None:
+        raise HTTPException(404, "هنوز همگام‌سازی‌ای اجرا نشده است.")
+    return state
+
+
+async def _sync_now(
+    settings: GolestanSettings,
+    payload: GolestanSyncRequest,
+    session: AsyncSession,
+) -> GolestanSyncResponse:
     filters: dict[int, tuple[str, str]] = {}
     if payload.faculty:
         filters[4] = (payload.faculty, payload.faculty)

@@ -111,6 +111,7 @@ class GolestanSettings:
     login: str = ""
     password: str = field(default="", repr=False)
     sec: str = DEFAULT_SEC
+    sec_1248: str = DEFAULT_SEC_1248
     timeout: int = 180
     proxy: str | None = None
     cookies: str = ""
@@ -127,6 +128,7 @@ class GolestanSettings:
             "login": os.getenv("GOLESTAN_LOGIN", ""),
             "password": os.getenv("GOLESTAN_PASS", ""),
             "sec": os.getenv("GOLESTAN_SEC_1131") or os.getenv("GOLESTAN_SEC") or DEFAULT_SEC,
+            "sec_1248": os.getenv("GOLESTAN_SEC_1248") or DEFAULT_SEC_1248,
             "timeout": int(os.getenv("GOLESTAN_TIMEOUT", "180") or 180),
             "proxy": os.getenv("GOLESTAN_PROXY") or None,
             "cookies": os.getenv("GOLESTAN_COOKIES", ""),
@@ -699,14 +701,25 @@ def _changes_for(teacher: Teacher, row: GolestanTeacher) -> dict[str, object]:
         changes["code"] = row.code
     if row.national_code and not teacher.national_code:
         changes["national_code"] = row.national_code
-    if row.first_name and teacher.first_name != row.first_name:
-        changes["first_name"] = row.first_name
-    if row.last_name and teacher.last_name != row.last_name:
-        changes["last_name"] = row.last_name
-    if "first_name" in changes or "last_name" in changes or not teacher.name:
-        first = changes.get("first_name", teacher.first_name)
-        last = changes.get("last_name", teacher.last_name)
-        changes["name"] = f"{first} {last}".strip()
+    # مقایسه بر پایهٔ مجموعهٔ واژه‌های نام است، نه ترتیب آن: «آرام مهدیه» و
+    # «مهدیه آرام» یک نفرند و نوسان ترتیب نباید هر همگام‌سازی «تغییر» بسازد.
+    feed_key = " ".join(sorted({*row.first_name.split(), *row.last_name.split()}))
+    if row.name and feed_key and feed_key != _teacher_name_key(teacher):
+        changes["name"] = row.name
+        if row.first_name:
+            changes["first_name"] = row.first_name
+        if row.last_name:
+            changes["last_name"] = row.last_name
+    elif row.name:
+        # همان شخص: فقط اجزای خالی تکمیل و نام به ترتیب متعارف بازسازی می‌شود.
+        if row.first_name and not teacher.first_name:
+            changes["first_name"] = row.first_name
+        if row.last_name and not teacher.last_name:
+            changes["last_name"] = row.last_name
+        if "first_name" in changes or "last_name" in changes:
+            first = changes.get("first_name", teacher.first_name)
+            last = changes.get("last_name", teacher.last_name)
+            changes["name"] = f"{first} {last}".strip()
     if row.department and getattr(teacher, "department", "") != row.department:
         changes["department"] = row.department
     return changes
