@@ -23,6 +23,10 @@ const EMPTY: TeacherInput = {
   max_sessions_per_week: 20, is_active: true
 };
 
+/** تعداد سطرهای نمایش‌داده‌شده در هر بار؛ فهرست گلستان هزاران استاد دارد و
+ *  رندر همهٔ آن‌ها با هم مرورگر را قفل می‌کند. */
+const PAGE = 200;
+
 /** ارقام فارسی/عربی و نیم‌فاصله را برای جست‌وجو یکدست می‌کند. */
 function fold(value: string): string {
   return value
@@ -40,6 +44,7 @@ export function TeachersPage() {
   const [filter, setFilter] = useState<Filter>("all");
   const [viewMode, setViewMode] = useState<"table" | "dnd">("table");
   const [needle, setNeedle] = useState("");
+  const [shown, setShown] = useState(PAGE);
   const [editing, setEditing] = useState<TeacherOverview | null>(null);
   const [draft, setDraft] = useState<TeacherInput>(EMPTY);
   const [showForm, setShowForm] = useState(false);
@@ -50,7 +55,7 @@ export function TeachersPage() {
   const courseRef = useRef<HTMLDialogElement>(null);
 
   const teachers = useQuery({ queryKey: ["teachers-overview"], queryFn: () => api.teacherOverview() });
-  const courses = useQuery({ queryKey: ["courses"], queryFn: () => api.list<Course>("courses", { size: 500 }) });
+  const courses = useQuery({ queryKey: ["courses"], queryFn: () => api.listAll<Course>("courses") });
   const faculties = useQuery({ queryKey: ["faculties"], queryFn: () => api.list<Faculty>("faculties", { size: 50 }) });
   const kinds = useQuery({ queryKey: ["room-kinds"], queryFn: api.roomKinds });
 
@@ -97,6 +102,7 @@ export function TeachersPage() {
 
   const missingIdentity = (teachers.data ?? []).filter((t) => !t.code && !t.national_code).length;
   const withoutCourses = (teachers.data ?? []).filter((t) => t.course_ids.length === 0).length;
+  const show = useMemo(() => rows.slice(0, shown), [rows, shown]);
 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ["teachers-overview"] });
@@ -281,7 +287,7 @@ export function TeachersPage() {
                 <button
                   key={item.key}
                   className={`btn btn-sm join-item ${filter === item.key ? "btn-active" : ""}`}
-                  onClick={() => setFilter(item.key)}
+                  onClick={() => { setFilter(item.key); setShown(PAGE); }}
                 >
                   {item.label}
                 </button>
@@ -289,7 +295,8 @@ export function TeachersPage() {
             </div>
             <div className="flex-1" />
             <span className="text-xs text-base-content/60">
-              {fa(rows.length)} از {fa(teachers.data?.length ?? 0)} استاد
+              {fa(show.length)} از {fa(rows.length)} استاد
+              {rows.length > show.length ? ` (نمایش ${fa(PAGE)}تایی)` : ""}
             </span>
           </div>
 
@@ -318,7 +325,7 @@ export function TeachersPage() {
                 {teachers.isLoading && (
                   <tr><td colSpan={8} className="py-8 text-center">در حال بارگذاری…</td></tr>
                 )}
-                {rows.map((teacher) => (
+                {show.map((teacher) => (
                   <tr key={teacher.id}>
                     <td>
                       <div className="font-medium">{teacher.first_name} {teacher.last_name}</div>
@@ -404,6 +411,18 @@ export function TeachersPage() {
               </tbody>
             </table>
           </div>
+
+          {rows.length > show.length && (
+            <div className="flex justify-center pt-1">
+              <button
+                className="btn btn-outline btn-sm"
+                onClick={() => setShown((value) => value + PAGE)}
+              >
+                نمایش {fa(Math.min(PAGE, rows.length - show.length))} استاد بعدی
+                ({fa(rows.length - show.length)} باقی‌مانده)
+              </button>
+            </div>
+          )}
         </div>
       </div>)}
 

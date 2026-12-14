@@ -15,6 +15,10 @@ import { BookOpen, GripVertical, Search, UserCheck, X } from "lucide-react";
 import type { Course, TeacherOverview } from "../lib/api";
 import { fa } from "../lib/format";
 
+/** سقف کارت‌های هم‌زمان در هر ستون؛ با فهرست کامل گلستان (هزاران رکورد)
+ *  رندر همهٔ کارت‌ها مرورگر را قفل می‌کرد. جست‌وجو همچنان روی کل فهرست است. */
+const RENDER_CAP = 150;
+
 interface Props {
   courses: Course[];
   teachers: TeacherOverview[];
@@ -68,6 +72,23 @@ export function CourseTeacherDndBoard({
     );
   }, [teachers, teacherSearch]);
 
+  /* شمارش «هر درس چند استاد دارد» یک‌بار محاسبه می‌شود، نه برای هر کارت درس.
+   * با ۱٬۹۲۴ درس و ۳٬۳۵۶ استاد محاسبهٔ درون‌رندر ده‌ها میلیون مقایسه می‌شد. */
+  const assignedByCourse = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const teacher of teachers) {
+      for (const courseId of teacher.course_ids) {
+        counts.set(courseId, (counts.get(courseId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [teachers]);
+
+  /* هر ستون فقط بخشی از فهرست را رندر می‌کند؛ اسکرول بی‌پایان نیست و با
+   * دادهٔ واقعی گلستان هزاران کارت هم‌زمان ساخته می‌شد. */
+  const visibleCourses = useMemo(() => filteredCourses.slice(0, RENDER_CAP), [filteredCourses]);
+  const visibleTeachers = useMemo(() => filteredTeachers.slice(0, RENDER_CAP), [filteredTeachers]);
+
   const activeCourse = activeCourseId ? courseById.get(activeCourseId) ?? null : null;
 
   const handleDragStart = (event: DragStartEvent) => {
@@ -108,16 +129,22 @@ export function CourseTeacherDndBoard({
             </label>
 
             <div className="space-y-1.5 max-h-[540px] overflow-y-auto pr-1">
-              {filteredCourses.map((course) => (
+              {visibleCourses.map((course) => (
                 <DraggableCourseCard
                   key={course.id}
                   course={course}
                   roomKindLabel={roomKindLabels[course.required_room_type] ?? course.required_room_type}
-                  assignedCount={teachers.filter((t) => t.course_ids.includes(course.id)).length}
+                  assignedCount={assignedByCourse.get(course.id) ?? 0}
                 />
               ))}
               {filteredCourses.length === 0 && (
                 <p className="text-center text-sm text-base-content/60 py-6">درسی یافت نشد.</p>
+              )}
+              {filteredCourses.length > visibleCourses.length && (
+                <p className="text-center text-xs text-base-content/50 py-2">
+                  {fa(visibleCourses.length)} درس از {fa(filteredCourses.length)} نمایش داده شد —
+                  برای دیدن بقیه جست‌وجو کنید.
+                </p>
               )}
             </div>
           </div>
@@ -145,7 +172,7 @@ export function CourseTeacherDndBoard({
             </label>
 
             <div className="grid gap-2.5 sm:grid-cols-2 max-h-[540px] overflow-y-auto pr-1">
-              {filteredTeachers.map((teacher) => (
+              {visibleTeachers.map((teacher) => (
                 <DroppableTeacherCard
                   key={teacher.id}
                   teacher={teacher}
@@ -156,6 +183,12 @@ export function CourseTeacherDndBoard({
               ))}
               {filteredTeachers.length === 0 && (
                 <p className="col-span-full text-center text-sm text-base-content/60 py-6">استادی یافت نشد.</p>
+              )}
+              {filteredTeachers.length > visibleTeachers.length && (
+                <p className="col-span-full text-center text-xs text-base-content/50 py-2">
+                  {fa(visibleTeachers.length)} استاد از {fa(filteredTeachers.length)} نمایش داده شد —
+                  برای دیدن بقیه جست‌وجو کنید.
+                </p>
               )}
             </div>
           </div>

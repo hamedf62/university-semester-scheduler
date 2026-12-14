@@ -17,7 +17,7 @@ export function SetupPage() {
   const editable = canEditContent(me);
   const queryClient = useQueryClient();
 
-  const programs = useQuery({ queryKey: ["programs"], queryFn: () => api.list<Program>("programs", { size: 200 }) });
+  const programs = useQuery({ queryKey: ["programs"], queryFn: () => api.listAll<Program>("programs") });
   const [programId, setProgramId] = useState<number | null>(null);
   useEffect(() => {
     if (programId === null && programs.data?.items.length) setProgramId(programs.data.items[0].id);
@@ -52,8 +52,8 @@ export function SetupPage() {
     .flatMap((year) => [1, 2].map((semester) => ({ year, semester })))
     .filter((s) => !rows.some((r) => r.entry_year === s.year && r.entry_semester === s.semester));
 
-  const courses = useQuery({ queryKey: ["courses"], queryFn: () => api.list<Course>("courses", { size: 500 }) });
-  const groups = useQuery({ queryKey: ["groups"], queryFn: () => api.list<Group>("groups", { size: 500 }) });
+  const courses = useQuery({ queryKey: ["courses"], queryFn: () => api.listAll<Course>("courses") });
+  const groups = useQuery({ queryKey: ["groups"], queryFn: () => api.listAll<Group>("groups") });
   // دروسِ هر استاد در همین ترم خوانده می‌شود، نه درس‌های همهٔ ترم‌ها؛ وگرنه
   // شمارش‌ها و «بدون درس» در صفحهٔ یک ترم گمراه‌کننده می‌شود.
   const teachers = useQuery({

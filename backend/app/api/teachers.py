@@ -122,7 +122,9 @@ async def teacher_overview(
     faculty_id: Optional[int] = None,
     active: Optional[bool] = None,
     project_id: Optional[int] = None,
-    limit: int = Query(1000, ge=1, le=2000),
+    # سقف باید از تعداد واقعی اساتید بزرگ‌تر بماند وگرنه فهرست بی‌صدا بریده
+    # می‌شود (پس از همگام‌سازی گلستان ۳٬۳۵۶ استاد داریم).
+    limit: int = Query(5000, ge=1, le=20000),
     _: User = Depends(viewer),
     session: AsyncSession = Depends(get_session),
 ):

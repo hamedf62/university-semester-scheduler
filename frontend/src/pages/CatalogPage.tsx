@@ -61,7 +61,7 @@ export function CatalogPage() {
   const queryClient = useQueryClient();
   const rows = useQuery({
     queryKey: [active.resource],
-    queryFn: () => api.list<Record<string, unknown>>(active.resource, { size: 500 })
+    queryFn: () => api.listAll<Record<string, unknown>>(active.resource)
   });
 
   const [draft, setDraft] = useState<Record<string, string>>({});

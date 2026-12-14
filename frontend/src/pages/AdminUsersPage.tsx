@@ -15,8 +15,8 @@ export function AdminUsersPage() {
   const [error, setError] = useState<string | null>(null);
 
   const users = useQuery({ queryKey: ["admin-users"], queryFn: api.adminUsers });
-  const programs = useQuery({ queryKey: ["programs-all"], queryFn: () => api.list<Program>("programs", { size: 1000 }) });
-  const teachers = useQuery({ queryKey: ["teachers-all"], queryFn: () => api.list<Teacher>("teachers", { size: 1000 }) });
+  const programs = useQuery({ queryKey: ["programs-all"], queryFn: () => api.listAll<Program>("programs") });
+  const teachers = useQuery({ queryKey: ["teachers-all"], queryFn: () => api.listAll<Teacher>("teachers") });
 
   const done = async () => {
     setForm(empty); setEditing(null); setError(null);

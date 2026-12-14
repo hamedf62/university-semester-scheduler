@@ -18,7 +18,7 @@ export function MyAvailabilityPage() {
 
   const courses = useQuery({
     queryKey: ["courses"],
-    queryFn: () => api.list<Course>("courses", { size: 500 }),
+    queryFn: () => api.listAll<Course>("courses"),
     enabled: onlySelf
   });
   const myOverview = useQuery({

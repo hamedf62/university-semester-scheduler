@@ -2,8 +2,9 @@
 
 import zlib
 
-import pytest
+from sqlmodel import func, select
 
+from app.models import Teacher
 from app.models.auth import Role
 from tests.conftest import login_as
 
@@ -170,6 +171,31 @@ def test_temporary_import_code_is_flagged(scheduler_client):
     rows = scheduler_client.get("/api/teachers/overview").json()
     row = next(item for item in rows if item["id"] == teacher["id"])
     assert row["temporary_code"] is True
+
+
+async def test_overview_default_limit_covers_a_full_golestan_roster(scheduler_client, session):
+    """فهرست پیش‌فرض نباید شمار بلند گلستان را بی‌صدا برش دهد.
+
+    گزارش ۱۱۳۱ بیش از ۳٬۰۰۰ استاد دارد و صفحهٔ «اساتید» با سقف پیش‌فرض
+    قبلی (۱٬۰۰۰) فقط بخشی را نشان می‌داد؛ کاربر فکر می‌کرد بقیه حذف شده‌اند.
+    """
+    session.add_all([
+        Teacher(first_name=f"ا{i}", last_name=f"ب{i}", name=f"ا{i} ب{i}", code=f"9900{i:04d}")
+        for i in range(1200)
+    ])
+    await session.commit()
+
+    rows = scheduler_client.get("/api/teachers/overview").json()
+    total = (
+        await session.execute(select(func.count()).select_from(Teacher))
+    ).scalar_one()
+    assert total > 1000
+    assert len(rows) == total
+
+
+def test_overview_limit_can_be_raised_to_the_whole_roster(scheduler_client):
+    assert scheduler_client.get("/api/teachers/overview?limit=20000").status_code == 200
+    assert scheduler_client.get("/api/teachers/overview?limit=20001").status_code == 422
 
 
 def test_delete_blocked_when_teacher_has_sections(scheduler_client):

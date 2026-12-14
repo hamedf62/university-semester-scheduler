@@ -259,6 +259,23 @@ export const api = {
     ).toString();
     return request<Page<T>>(`/${resource}${query ? `?${query}` : ""}`);
   },
+  /** همهٔ رکوردها را می‌گیرد، نه فقط صفحهٔ اول.
+   *
+   *  سقفِ `size` در API یک هزار است؛ صفحه‌هایی که به تمام فهرست نیاز دارند
+   *  (مثل جدول دروس یا انتخاب استاد) نباید بی‌صدا بریده شوند. بعد از
+   *  همگام‌سازی گلستان ۱٬۹۲۴ درس و ۳٬۳۵۶ استاد داریم.
+   */
+  listAll: async <T>(resource: string, params: Record<string, string | number> = {}) => {
+    const size = 1000;
+    const first = await api.list<T>(resource, { ...params, page: 1, size });
+    const items = [...first.items];
+    for (let page = 2; page <= Math.ceil(first.total / size); page += 1) {
+      const next = await api.list<T>(resource, { ...params, page, size });
+      if (next.items.length === 0) break;
+      items.push(...next.items);
+    }
+    return { items, total: first.total, page: 1, size: items.length };
+  },
   create: <T>(resource: string, body: unknown, params = "") =>
     request<T>(`/${resource}${params}`, { method: "POST", body: JSON.stringify(body) }),
   update: <T>(resource: string, id: number, body: unknown, params = "") =>
