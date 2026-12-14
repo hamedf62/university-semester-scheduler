@@ -51,12 +51,19 @@ export function GolestanSyncDialog({
   const jobQuery = useQuery({
     queryKey: ["golestan-job", jobId],
     queryFn: () => api.golestanJob(jobId!),
-    enabled: jobId !== null,
+    enabled: open && jobId !== null,
     refetchInterval: (query) => {
+      if (query.state.status === "error") return false;
       const state = query.state.data?.status;
       return state === "queued" || state === "running" ? 3000 : false;
     }
   });
+
+  useEffect(() => {
+    if (jobQuery.isError && jobQuery.error instanceof Error) {
+      setError(jobQuery.error.message);
+    }
+  }, [jobQuery.isError, jobQuery.error]);
 
   // باز/بسته کردن dialog واقعی مرورگر هم‌زمان با prop.
   // در jsdom (آزمون‌ها) `showModal` وجود ندارد؛ نبودش نباید صفحه را بشکند.

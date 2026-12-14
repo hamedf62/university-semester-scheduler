@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AvailabilityWindow, TimeSlot } from "../lib/api";
+import { fa } from "../lib/format";
 
 const DAY_LABELS = ["شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه"];
 
@@ -147,8 +148,8 @@ export function AvailabilityGrid({ slots, windows, onChange, days = [0, 1, 2, 3,
           <button type="button" className="btn btn-xs btn-ghost text-error" onClick={() => applyPreset("clear")}>پاک کردن</button>
         </div>
         <div className="badge badge-success badge-outline gap-1 text-xs">
-          <span>{selectedCount} بازه انتخاب‌شده</span>
-          <span>({selectedCount * 2} ساعت)</span>
+          <span>{fa(selectedCount)} بازه انتخاب‌شده</span>
+          <span>({fa(selectedCount * 2)} ساعت)</span>
         </div>
       </div>
 
@@ -184,6 +185,8 @@ export function AvailabilityGrid({ slots, windows, onChange, days = [0, 1, 2, 3,
                     <td key={day} className="p-1">
                       <button
                         type="button"
+                        data-day={day}
+                        data-ordinal={ordinal}
                         aria-label={`${DAY_LABELS[day]} ${labels.get(`${day}-${ordinal}`) ?? ordinal}`}
                         aria-pressed={active}
                         onMouseDown={(e) => {
@@ -192,6 +195,20 @@ export function AvailabilityGrid({ slots, windows, onChange, days = [0, 1, 2, 3,
                         }}
                         onMouseEnter={() => { if (dragging.current) paint(day, ordinal); }}
                         onMouseUp={() => { dragging.current = false; }}
+                        onTouchStart={(e) => {
+                          e.preventDefault();
+                          startPaint(day, ordinal);
+                        }}
+                        onTouchMove={(e) => {
+                          if (!dragging.current) return;
+                          const touch = e.touches[0];
+                          if (!touch) return;
+                          const el = document.elementFromPoint(touch.clientX, touch.clientY) as HTMLElement | null;
+                          const d = el?.dataset?.day;
+                          const o = el?.dataset?.ordinal;
+                          if (d !== undefined && o !== undefined) paint(Number(d), Number(o));
+                        }}
+                        onTouchEnd={() => { dragging.current = false; }}
                         onKeyDown={(event) => {
                           if (event.key === " " || event.key === "Enter") {
                             event.preventDefault();

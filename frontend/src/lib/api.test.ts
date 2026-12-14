@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, type Page } from "./api";
+import { api, setUnauthorizedHandler, type Page } from "./api";
+import { fold } from "./format";
 
 /** `listAll` باید همهٔ صفحه‌ها را پشت سر هم بخواند.
  *
@@ -70,5 +71,35 @@ describe("api.listAll", () => {
 
     expect(rows.items).toHaveLength(2_000);
     expect(calls.every((url) => url.includes("q="))).toBe(true);
+  });
+});
+
+describe("api error handling and fold()", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setUnauthorizedHandler(null);
+  });
+
+  it("handles non-JSON proxy errors without throwing Body is unusable", async () => {
+    vi.stubGlobal(
+      "fetch",
+      async () => new Response("<html>502 Bad Gateway</html>", { status: 502 })
+    );
+    await expect(api.projects()).rejects.toThrow("502 Bad Gateway");
+  });
+
+  it("triggers unauthorized handler on 401 for protected endpoints", async () => {
+    const on401 = vi.fn();
+    setUnauthorizedHandler(on401);
+    vi.stubGlobal(
+      "fetch",
+      async () => new Response(JSON.stringify({ detail: "not authenticated" }), { status: 401 })
+    );
+    await expect(api.projects()).rejects.toThrow("not authenticated");
+    expect(on401).toHaveBeenCalledTimes(1);
+  });
+
+  it("normalizes Arabic/Persian chars, ZWNJ, and digits in fold()", () => {
+    expect(fold("مي‌خواهم ۱۲۳ كلاس")).toBe(fold("می خواهم 123 کلاس"));
   });
 });

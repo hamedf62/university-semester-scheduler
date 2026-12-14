@@ -148,32 +148,63 @@ async def teacher_overview(
         stmt = stmt.where(Teacher.is_active == active)
     stmt = stmt.order_by(Teacher.last_name, Teacher.first_name).limit(limit)
     teachers = (await session.execute(stmt)).scalars().all()
+    if not teachers:
+        return []
+
+    filtered = any(v is not None for v in (q, faculty_id, active))
+    teacher_ids = [t.id for t in teachers if t.id is not None]
 
     course_map: dict[int, list[int]] = {}
     course_stmt = select(TeacherCourse.teacher_id, TeacherCourse.course_id)
     if project_id is not None:
         course_stmt = course_stmt.where(TeacherCourse.project_id == project_id)
+    if filtered:
+        course_stmt = course_stmt.where(TeacherCourse.teacher_id.in_(teacher_ids))
     for teacher_id, course_id in (await session.execute(course_stmt)).all():
         course_map.setdefault(teacher_id, []).append(course_id)
 
-    section_map = dict(
-        (
-            await session.execute(
-                select(Section.teacher_id, func.count())
-                .where(Section.teacher_id.is_not(None))
-                .group_by(Section.teacher_id)
-            )
-        ).all()
+    section_stmt = (
+        select(Section.teacher_id, func.count())
+        .where(Section.teacher_id.is_not(None))
+        .group_by(Section.teacher_id)
     )
-    term_map = dict(
-        (
-            await session.execute(
-                select(ProjectTeacher.teacher_id, func.count()).group_by(
-                    ProjectTeacher.teacher_id
+    if filtered:
+        section_stmt = section_stmt.where(Section.teacher_id.in_(teacher_ids))
+    section_map = dict((await session.execute(section_stmt)).all())
+
+    term_stmt = select(ProjectTeacher.teacher_id, func.count()).group_by(
+        ProjectTeacher.teacher_id
+    )
+    if filtered:
+        term_stmt = term_stmt.where(ProjectTeacher.teacher_id.in_(teacher_ids))
+    term_map = dict((await session.execute(term_stmt)).all())
+
+    avail_project_id = project_id
+    if avail_project_id is None:
+        active_proj = (
+            (
+                await session.execute(
+                    select(Project.id)
+                    .where(Project.is_active.is_(True))
+                    .order_by(Project.id.desc())
+                    .limit(1)
                 )
             )
-        ).all()
-    )
+            .scalars()
+            .first()
+        )
+        avail_project_id = active_proj
+
+    avail_map: dict[int, int] = {}
+    if avail_project_id is not None:
+        avail_stmt = (
+            select(TeacherAvailability.teacher_id, func.count())
+            .where(TeacherAvailability.project_id == avail_project_id)
+            .group_by(TeacherAvailability.teacher_id)
+        )
+        if filtered:
+            avail_stmt = avail_stmt.where(TeacherAvailability.teacher_id.in_(teacher_ids))
+        avail_map = dict((await session.execute(avail_stmt)).all())
 
     return [
         TeacherOverview(
@@ -182,6 +213,7 @@ async def teacher_overview(
             temporary_code=is_temporary_code(teacher.code),
             sections=int(section_map.get(teacher.id, 0)),
             terms=int(term_map.get(teacher.id, 0)),
+            availability_windows=int(avail_map.get(teacher.id, 0)),
         )
         for teacher in teachers
     ]
@@ -369,6 +401,19 @@ async def _require_availability_access(session, user: User, teacher_id: int) -> 
         raise HTTPException(403, "اجازهٔ ویرایش برنامهٔ حضور این استاد را ندارید.")
 
 
+async def _ensure_active_project_for_teacher(
+    session: AsyncSession, user: User, project_id: int
+) -> None:
+    project = await session.get(Project, project_id)
+    if project is not None and not project.is_active:
+        raise HTTPException(
+            403,
+            "این پروژه آرشیو شده و غیرقابل تغییر است؛ ثبت زمان و دروس فقط برای پروژهٔ فعال مجاز است.",
+        )
+    if user.role is Role.TEACHER and project is None:
+        raise HTTPException(403, "ثبت زمان و دروس فقط برای ترم فعال پیش‌رو مجاز است.")
+
+
 @router.put("/{teacher_id}/availability", status_code=204)
 async def replace_availability(
     teacher_id: int,
@@ -381,6 +426,7 @@ async def replace_availability(
     if teacher is None:
         raise HTTPException(404, "استاد پیدا نشد.")
     await _require_availability_access(session, user, teacher_id)
+    await _ensure_active_project_for_teacher(session, user, project_id)
     await set_windows(session, teacher_id, project_id, windows)
     await ensure_project_teacher(session, project_id, teacher_id)
     await session.commit()
@@ -434,6 +480,7 @@ async def replace_teacher_courses(
 ):
     """دروس قابل تدریس استاد را برای همان ترم جایگزین می‌کند."""
     await _require_availability_access(session, user, teacher_id)
+    await _ensure_active_project_for_teacher(session, user, project_id)
     teacher = await session.get(Teacher, teacher_id)
     if teacher is None:
         raise HTTPException(404, "استاد پیدا نشد.")

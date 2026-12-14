@@ -50,11 +50,11 @@ it("preserves the scheduler's run controls", () => {
   expect(screen.getByRole("button", { name: "شروع برنامه‌ریزی" })).toBeVisible();
 });
 
-it("offers a linked education admin personal availability without a staff teacher picker", () => {
+it("allows education admin to manage staff teachers' availability", () => {
   openApp("education_admin", "/", 7);
-  fireEvent.click(screen.getByRole("link", { name: "برنامهٔ حضور من" }));
-  expect(screen.getByRole("heading", { name: "مریم، خوش آمدید 👋" })).toBeVisible();
-  expect(screen.getAllByRole("combobox")).toEqual([screen.getByRole("combobox", { name: "ترم" })]);
+  fireEvent.click(screen.getByRole("link", { name: "برنامهٔ حضور اساتید" }));
+  expect(screen.getByRole("heading", { name: "برنامهٔ حضور اساتید" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "استاد" })).toBeVisible();
 });
 
 it("keeps the linked department head's scoped teacher picker with self selected", () => {

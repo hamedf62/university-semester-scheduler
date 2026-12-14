@@ -6,6 +6,7 @@ import {
 } from "../lib/api";
 import { TeacherAvailabilityPanel } from "../components/TeacherAvailabilityPanel";
 import { fa } from "../lib/format";
+import { todayJalali } from "../lib/jalali";
 import { canEditContent, useMe } from "../lib/roles";
 
 type Link = { course_id: number; teacher_id: number | null };
@@ -47,7 +48,7 @@ export function SetupPage() {
     }
   });
 
-  const recentYear = 1404;
+  const recentYear = useMemo(() => Number(todayJalali().split("/")[0]) || 1404, []);
   const suggestions = [recentYear, recentYear - 1, recentYear - 2, recentYear - 3]
     .flatMap((year) => [1, 2].map((semester) => ({ year, semester })))
     .filter((s) => !rows.some((r) => r.entry_year === s.year && r.entry_semester === s.semester));
@@ -92,8 +93,19 @@ export function SetupPage() {
   }, [saved.data]);
 
   /** استادان مجاز برای یک درس — قابلیت تدریس باید قبلاً ثبت شده باشد. */
-  const capableFor = (courseId: number) =>
-    (teachers.data ?? []).filter((t) => t.is_active && t.course_ids.includes(courseId));
+  const capableByCourse = useMemo(() => {
+    const map = new Map<number, TeacherOverview[]>();
+    for (const t of teachers.data ?? []) {
+      if (!t.is_active) continue;
+      for (const cid of t.course_ids) {
+        const list = map.get(cid);
+        if (list) list.push(t);
+        else map.set(cid, [t]);
+      }
+    }
+    return map;
+  }, [teachers.data]);
+  const capableFor = (courseId: number) => capableByCourse.get(courseId) ?? [];
 
   const setLink = (groupId: number, updater: (list: Link[]) => Link[]) =>
     setLinks((prev) => ({ ...prev, [groupId]: updater(prev[groupId] ?? []) }));
@@ -146,7 +158,8 @@ export function SetupPage() {
       setNotice(`${fa(result.added)} استاد به این ترم افزوده شد.`);
       await queryClient.invalidateQueries({ queryKey: ["project-teachers", pid] });
       await queryClient.invalidateQueries({ queryKey: ["readiness", pid] });
-    }
+    },
+    onError: (error: Error) => setNotice(error.message)
   });
   const removeTeacher = useMutation({
     mutationFn: (id: number) => api.removeProjectTeacher(pid, id),
@@ -162,14 +175,18 @@ export function SetupPage() {
       setNotice(`${fa(result.added)} استاد به این ترم افزوده شد.`);
       await queryClient.invalidateQueries({ queryKey: ["project-teachers", pid] });
       await queryClient.invalidateQueries({ queryKey: ["readiness", pid] });
-    }
+    },
+    onError: (error: Error) => setNotice(error.message)
   });
 
   const enrolled = termTeachers.data ?? [];
-  const withoutHours = enrolled.filter((t) => t.windows === 0).length;
-  const candidates = (teachers.data ?? []).filter(
-    (t: TeacherOverview) => t.is_active && !enrolled.some((row) => row.id === t.id)
-  );
+  const withoutHours = useMemo(() => enrolled.filter((t) => t.windows === 0).length, [enrolled]);
+  const candidates = useMemo(() => {
+    const enrolledIds = new Set(enrolled.map((row) => row.id));
+    return (teachers.data ?? []).filter(
+      (t: TeacherOverview) => t.is_active && !enrolledIds.has(t.id)
+    );
+  }, [teachers.data, enrolled]);
 
   return (
     <section className="space-y-5">

@@ -71,6 +71,7 @@ class TeacherOverview(TeacherRead):
     temporary_code: bool = False
     sections: int = 0
     terms: int = 0
+    availability_windows: int = 0
 
 
 class ProjectTeacherRead(TeacherRead):

@@ -68,7 +68,25 @@ async def ensure_schema(engine: AsyncEngine) -> None:
             await _postgres(conn)
         await _user_teacher_link(conn)
         await _user_must_change_password(conn)
+        await _course_catalog_columns(conn)
         await conn.commit()
+
+
+async def _course_catalog_columns(conn) -> None:
+    columns = await conn.run_sync(_columns, "course")
+    if not columns:
+        return
+    additions = [
+        ("department_code", "VARCHAR NOT NULL DEFAULT ''"),
+        ("degree_level", "VARCHAR NOT NULL DEFAULT ''"),
+        ("course_type", "VARCHAR NOT NULL DEFAULT ''"),
+        ("course_mode", "VARCHAR NOT NULL DEFAULT 'عادی'"),
+        ("is_active", "BOOLEAN NOT NULL DEFAULT TRUE"),
+        ("is_schedulable", "BOOLEAN NOT NULL DEFAULT TRUE"),
+    ]
+    for col, ddl in additions:
+        if col not in columns:
+            await conn.execute(text(f"ALTER TABLE course ADD COLUMN {col} {ddl}"))
 
 
 async def _user_teacher_link(conn) -> None:

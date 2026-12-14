@@ -3,7 +3,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import delete, select
 
@@ -30,16 +30,52 @@ class ProjectWrite(BaseModel):
     is_active: bool = True
 
 
+async def require_active_project(session: AsyncSession, project_id: int) -> Project:
+    """پروژه‌های آرشیوشده غیرقابل تغییرند؛ فقط پروژهٔ فعال مجاز به ویرایش است."""
+    project = await session.get(Project, project_id)
+    if project is None:
+        raise HTTPException(404, "project not found")
+    if not project.is_active:
+        raise HTTPException(
+            403,
+            "این پروژه آرشیو شده و غیرقابل تغییر است؛ تغییرات فقط روی پروژهٔ فعال مجاز است.",
+        )
+    return project
+
+
 @router.get("", response_model=List[Project])
 async def list_projects(session: AsyncSession = Depends(get_session)):
     return list(
-        (await session.execute(select(Project).order_by(Project.id.desc()))).scalars().all()
+        (
+            await session.execute(
+                select(Project).order_by(Project.is_active.desc(), Project.id.desc())
+            )
+        )
+        .scalars()
+        .all()
     )
 
 
 @router.post("", response_model=Project, status_code=201, dependencies=[Depends(planner)])
 async def create_project(payload: ProjectWrite, session: AsyncSession = Depends(get_session)):
+    # فقط یک پروژه می‌تواند فعال باشد؛ ساخت پروژهٔ فعال جدید بقیه را آرشیو می‌کند.
+    if payload.is_active:
+        await session.execute(update(Project).values(is_active=False))
     project = Project(**payload.model_dump())
+    session.add(project)
+    await session.commit()
+    await session.refresh(project)
+    return project
+
+
+@router.post("/{project_id}/activate", response_model=Project, dependencies=[Depends(planner)])
+async def activate_project(project_id: int, session: AsyncSession = Depends(get_session)):
+    """پروژهٔ انتخاب‌شده را فعال و تمام پروژه‌های دیگر را آرشیو می‌کند."""
+    project = await session.get(Project, project_id)
+    if project is None:
+        raise HTTPException(404, "project not found")
+    await session.execute(update(Project).values(is_active=False))
+    project.is_active = True
     session.add(project)
     await session.commit()
     await session.refresh(project)
@@ -66,6 +102,11 @@ async def get_policy(project: Project = Depends(read_project)):
 @router.put("/{project_id}/policy", dependencies=[Depends(planner)])
 async def put_policy(payload: PlanningPolicy, project: Project = Depends(read_project),
                      session: AsyncSession = Depends(get_session)):
+    if not project.is_active:
+        raise HTTPException(
+            403,
+            "این پروژه آرشیو شده و غیرقابل تغییر است؛ تغییرات فقط روی پروژهٔ فعال مجاز است.",
+        )
     project.policy_json = payload.model_dump_json()
     await session.commit()
     return payload

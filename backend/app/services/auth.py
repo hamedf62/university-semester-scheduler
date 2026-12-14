@@ -144,10 +144,10 @@ async def scoped_course_ids(session: AsyncSession, user: User) -> set[int] | Non
 
 
 async def can_edit_teacher(session: AsyncSession, user: User, teacher_id: int) -> bool:
-    """استاد خودش، مدیر سامانه، یا مدیر گروه/کارشناسِ رشتهٔ مربوط."""
+    """استاد خودش، مدیر سامانه، مدیر آموزش، یا مدیر گروه/کارشناسِ رشتهٔ مربوط."""
     from app.models import Course, Teacher, TeacherCourse
 
-    if user.role is Role.SCHEDULER:
+    if user.role in (Role.SCHEDULER, Role.EDUCATION_ADMIN):
         return True
     if user.teacher_id is not None and user.teacher_id == teacher_id:
         return True

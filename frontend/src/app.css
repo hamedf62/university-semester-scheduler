@@ -3,8 +3,24 @@
   themes: light --default;
 }
 
-:root {
+@theme {
+  --font-sans: "Vazirmatn", system-ui, sans-serif;
+  --font-mono: "Vazirmatn", system-ui, sans-serif;
+}
+
+:root,
+html,
+body,
+button,
+input,
+select,
+textarea {
   font-family: "Vazirmatn", system-ui, sans-serif;
+}
+
+.font-mono {
+  font-family: "Vazirmatn", system-ui, sans-serif !important;
+  font-variant-numeric: tabular-nums;
 }
 
 html {

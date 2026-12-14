@@ -15,6 +15,12 @@ class CourseRead(ORMModel):
     min_population: int
     max_population: int
     department: str = ""
+    department_code: str = ""
+    degree_level: str = ""
+    course_type: str = ""
+    course_mode: str = "عادی"
+    is_active: bool = True
+    is_schedulable: bool = True
     faculty_id: Optional[int] = None
 
 
@@ -27,6 +33,12 @@ class CourseWrite(BaseModel):
     min_population: int = 5
     max_population: int = 80
     department: str = ""
+    department_code: str = ""
+    degree_level: str = ""
+    course_type: str = ""
+    course_mode: str = "عادی"
+    is_active: bool = True
+    is_schedulable: bool = True
     faculty_id: Optional[int] = None
 
 

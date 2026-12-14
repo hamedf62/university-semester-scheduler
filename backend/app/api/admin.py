@@ -375,7 +375,7 @@ async def manageable_teachers(
         .scalars()
         .all()
     )
-    if user.role is Role.SCHEDULER:
+    if user.role in (Role.SCHEDULER, Role.EDUCATION_ADMIN):
         allowed = teachers
     elif user.role in DEPT_ROLES:
         courses = await scoped_course_ids(session, user) or set()

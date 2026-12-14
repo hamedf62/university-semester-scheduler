@@ -9,8 +9,9 @@ class Degree(str, Enum):
 
 
 class SemesterType(int, Enum):
-    FIRST = 1
-    SECOND = 2
+    FIRST = 1   # ترم مهر
+    SECOND = 2  # ترم بهمن
+    SUMMER = 3  # ترم تابستان
 
 
 class WeekParity(str, Enum):

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { TimetableGrid } from "../components/TimetableGrid";
 import { api, type Report, type ScheduleRow } from "../lib/api";
-import { DAYS, GOAL_LABELS, colorFor, fa, weekLabel } from "../lib/format";
+import { DAYS, GOAL_LABELS, colorFor, fa, fold, weekLabel } from "../lib/format";
 
 type View = "grid" | "flat" | "teacher" | "group" | "room" | "cohorts";
 
@@ -26,11 +26,11 @@ export function ReportPage() {
 
   const flat = useMemo<ScheduleRow[]>(() => {
     const rows = report.data?.schedule ?? [];
-    const needle = filter.trim();
+    const needle = fold(filter);
     if (!needle) return rows;
     return rows.filter((row) =>
-      [row.course_name, row.teacher_name, row.group_names, row.room_name, row.section_code]
-        .join(" ").includes(needle)
+      fold([row.course_name, row.teacher_name, row.group_names, row.room_name, row.section_code].join(" "))
+        .includes(needle)
     );
   }, [report.data, filter]);
 
@@ -228,9 +228,9 @@ function GroupedView({ view, report, filter }: { view: "teacher" | "group" | "ro
   const groups = useMemo(() => {
     if (!report) return [] as [string, ScheduleRow[]][];
     const source = view === "teacher" ? report.by_teacher : view === "group" ? report.by_group : report.by_room;
-    const needle = filter.trim();
+    const needle = fold(filter);
     return Object.entries(source)
-      .filter(([name]) => !needle || name.includes(needle))
+      .filter(([name]) => !needle || fold(name).includes(needle))
       .sort(([a], [b]) => a.localeCompare(b, "fa"));
   }, [report, view, filter]);
 

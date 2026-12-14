@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import {
   DndContext,
   DragOverlay,
+  KeyboardSensor,
   PointerSensor,
   useDraggable,
   useDroppable,
@@ -13,7 +14,8 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { BookOpen, GripVertical, Search, UserCheck, X } from "lucide-react";
 import type { Course, TeacherOverview } from "../lib/api";
-import { fa } from "../lib/format";
+import { fa, fold } from "../lib/format";
+import { CourseInfo } from "./CourseInfo";
 
 /** سقف کارت‌های هم‌زمان در هر ستون؛ با فهرست کامل گلستان (هزاران رکورد)
  *  رندر همهٔ کارت‌ها مرورگر را قفل می‌کرد. جست‌وجو همچنان روی کل فهرست است. */
@@ -41,7 +43,8 @@ export function CourseTeacherDndBoard({
   const [activeCourseId, setActiveCourseId] = useState<number | null>(null);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } })
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor)
   );
 
   const courseById = useMemo(() => {
@@ -51,24 +54,24 @@ export function CourseTeacherDndBoard({
   }, [courses]);
 
   const filteredCourses = useMemo(() => {
-    const q = courseSearch.trim().toLowerCase();
+    const q = fold(courseSearch);
     return courses.filter(
       (c) =>
         !q ||
-        c.name.toLowerCase().includes(q) ||
-        c.code.toLowerCase().includes(q)
+        fold(c.name).includes(q) ||
+        fold(c.code).includes(q)
     );
   }, [courses, courseSearch]);
 
   const filteredTeachers = useMemo(() => {
-    const q = teacherSearch.trim().toLowerCase();
+    const q = fold(teacherSearch);
     return teachers.filter(
       (t) =>
         t.is_active &&
         (!q ||
-          t.name.toLowerCase().includes(q) ||
-          (t.department ?? "").toLowerCase().includes(q) ||
-          (t.code ?? "").toLowerCase().includes(q))
+          fold(t.name).includes(q) ||
+          fold(t.department).includes(q) ||
+          fold(t.code).includes(q))
     );
   }, [teachers, teacherSearch]);
 
@@ -234,18 +237,9 @@ function DraggableCourseCard({
         isDragging ? "opacity-40" : ""
       }`}
     >
-      <div className="flex items-center gap-2 min-w-0">
-        <GripVertical className="w-4 h-4 text-base-content/40 shrink-0" />
-        <div className="min-w-0">
-          <div className="font-medium truncate">{course.name}</div>
-          <div className="text-xs text-base-content/60 flex items-center gap-1.5">
-            <span className="font-mono">{course.code}</span>
-            <span>·</span>
-            <span>{fa(course.units)} واحد</span>
-            <span>·</span>
-            <span>{roomKindLabel}</span>
-          </div>
-        </div>
+      <div className="flex items-start gap-2 min-w-0">
+        <GripVertical className="w-4 h-4 mt-1 text-base-content/40 shrink-0" />
+        <CourseInfo course={course} compact />
       </div>
       <span className={`badge badge-xs shrink-0 ${assignedCount > 0 ? "badge-success badge-outline" : "badge-warning"}`}>
         {assignedCount > 0 ? `${fa(assignedCount)} استاد` : "بدون استاد"}

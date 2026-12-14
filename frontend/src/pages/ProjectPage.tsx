@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { PlanningPolicyPanel } from "../components/PlanningPolicyPanel";
 import { RunPanel } from "../components/RunPanel";
@@ -9,7 +9,7 @@ import {
   api, type Goal, type Metrics, type PrecheckItem, type Report, type ScheduleRow, type SectionRow
 } from "../lib/api";
 import {
-  DAYS, GOAL_HINTS, GOAL_LABELS, ORDINALS, STATUS_LABELS, colorFor, fa, slotLabel
+  DAYS, GOAL_HINTS, GOAL_LABELS, ORDINALS, STATUS_LABELS, colorFor, fa, fold, slotLabel
 } from "../lib/format";
 
 type Tab = "overview" | "schedule" | "quality" | "sections" | "teachers" | "rooms";
@@ -37,6 +37,10 @@ export function ProjectPage() {
   const [tab, setTab] = useState<Tab>("overview");
   const [runId, setRunId] = useState<string | null>(null);
 
+  useEffect(() => {
+    setRunId(null);
+  }, [pid]);
+
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const terms = useQuery({ queryKey: ["terms"], queryFn: api.terms });
   const precheck = useQuery({ queryKey: ["precheck", pid], queryFn: () => api.precheck(pid) });
@@ -58,8 +62,13 @@ export function ProjectPage() {
 
   const project = projects.data?.find((item) => item.id === pid);
   const term = terms.data?.find((item) => item.id === project?.term_id);
-  const blocking = (precheck.data ?? []).filter((item) => item.severity === "blocking");
-  const warnings = (precheck.data ?? []).filter((item) => item.severity !== "blocking");
+  const { blocking, warnings } = useMemo(() => {
+    const items = precheck.data ?? [];
+    return {
+      blocking: items.filter((item) => item.severity === "blocking"),
+      warnings: items.filter((item) => item.severity !== "blocking")
+    };
+  }, [precheck.data]);
   const metrics = goals.data?.metrics;
   const summary = report.data?.summary;
 
@@ -88,9 +97,17 @@ export function ProjectPage() {
           {activeRun && (
             <a className="btn btn-sm btn-outline" href={api.exportUrl(activeRun)}>خروجی Excel</a>
           )}
-          <Link className="btn btn-sm btn-ghost" to={`/projects/${pid}/setup`}>تنظیمات پیش‌نیاز</Link>
+          {project?.is_active !== false && (
+            <Link className="btn btn-sm btn-ghost" to={`/projects/${pid}/setup`}>تنظیمات پیش‌نیاز</Link>
+          )}
         </div>
       </div>
+
+      {project && !project.is_active && (
+        <div className="alert alert-warning py-2.5 text-sm">
+          <span>این پروژه <strong>آرشیو شده</strong> و غیرقابل تغییر است؛ فقط مشاهدهٔ گزارش‌ها و دریافت خروجی Excel مجاز است.</span>
+        </div>
+      )}
 
       <div role="tablist" className="tabs tabs-boxed">
         {TABS.map((item) => (
@@ -122,8 +139,8 @@ export function ProjectPage() {
             <Kpi label="روزهای حضور استاد" value={metrics ? fa(metrics.teacher_presence_days) : "—"} />
           </div>
 
-          {planner && <PlanningPolicyPanel key={pid} projectId={pid}/>}
-          {planner && <RunPanel
+          {planner && project?.is_active !== false && <PlanningPolicyPanel key={pid} projectId={pid}/>}
+          {planner && project?.is_active !== false && <RunPanel
             projectId={pid}
             disabled={blocking.length > 0}
             disabledReason={blocking.length ? `ابتدا ${fa(blocking.length)} مانع پیش‌نیاز را رفع کنید.` : undefined}
@@ -371,11 +388,22 @@ function MetricsCard({ metrics }: { metrics?: Metrics }) {
 function SectionsTab({ projectId }: { projectId: number }) {
   const [query, setQuery] = useState("");
   const [department, setDepartment] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [debouncedDept, setDebouncedDept] = useState("");
   const [page, setPage] = useState(1);
 
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedQuery(query);
+      setDebouncedDept(department);
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [query, department]);
+
   const view = useQuery({
-    queryKey: ["sectionsView", projectId, query, department, page],
-    queryFn: () => api.sectionsView(projectId, { q: query, department, page, size: 50 })
+    queryKey: ["sectionsView", projectId, debouncedQuery, debouncedDept, page],
+    queryFn: () => api.sectionsView(projectId, { q: debouncedQuery, department: debouncedDept, page, size: 50 }),
+    placeholderData: keepPreviousData
   });
 
   const pages = Math.max(1, Math.ceil((view.data?.total ?? 0) / 50));
@@ -462,9 +490,9 @@ function TeachersTab({ report, loading, hasRun }: { report?: Report; loading: bo
       .sort((a, b) => b.sessions - a.sessions);
   }, [report]);
   const rows = useMemo(() => {
-    const needle = query.trim();
+    const needle = fold(query);
     if (!needle) return allRows;
-    return allRows.filter((row) => row.name.includes(needle));
+    return allRows.filter((row) => fold(row.name).includes(needle));
   }, [allRows, query]);
 
   if (!report) return <EmptyState hasRun={hasRun} loading={loading} />;
@@ -519,15 +547,18 @@ function layoutGroups(items: ScheduleRow[]): string {
 }
 
 function RoomsTab({ report, loading, hasRun }: { report?: Report; loading: boolean; hasRun: boolean }) {
+  const rooms = useMemo(() => {
+    if (!report) return [];
+    return Object.entries(report.by_room)
+      .map(([name, items]) => ({
+        name,
+        sessions: items.length,
+        utilization: items.length / 36,
+        capacity: items[0]?.room_capacity ?? 0
+      }))
+      .sort((a, b) => b.sessions - a.sessions);
+  }, [report]);
   if (!report) return <EmptyState hasRun={hasRun} loading={loading} />;
-  const rooms = Object.entries(report.by_room)
-    .map(([name, items]) => ({
-      name,
-      sessions: items.length,
-      utilization: items.length / 36,
-      capacity: items[0]?.room_capacity ?? 0
-    }))
-    .sort((a, b) => b.sessions - a.sessions);
 
   return (
     <div className="card bg-base-100 shadow">

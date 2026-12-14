@@ -4,6 +4,7 @@ import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { api } from "./lib/api";
 import { ROLE_LABELS, homeFor, navFor } from "./lib/roles";
 import { LoginPage } from "./pages/LoginPage";
+import { PasswordDialog } from "./components/PasswordDialog";
 import { RoomsPage } from "./pages/RoomsPage";
 import { TermsPage } from "./pages/TermsPage";
 import { CatalogPage } from "./pages/CatalogPage";
@@ -15,7 +16,6 @@ import { ReportPage } from "./pages/ReportPage";
 import { AdminUsersPage } from "./pages/AdminUsersPage";
 import { OfferingsPage } from "./pages/OfferingsPage";
 import { MyAvailabilityPage } from "./pages/MyAvailabilityPage";
-import { PasswordDialog } from "./components/PasswordDialog";
 import { SchedulePage } from "./pages/SchedulePage";
 
 export function App() {
@@ -23,7 +23,14 @@ export function App() {
   const me = useQuery({ queryKey: ["me"], queryFn: api.me, retry: false });
 
   if (me.isLoading) {
-    return <div className="p-10 text-center">در حال بارگذاری…</div>;
+    return (
+      <div className="min-h-screen grid place-items-center bg-base-200">
+        <div className="flex flex-col items-center gap-3 text-base-content/70">
+          <span className="loading loading-spinner loading-md text-primary" />
+          <span className="text-sm">در حال بارگذاری…</span>
+        </div>
+      </div>
+    );
   }
   if (me.isError || !me.data) {
     return <LoginPage />;
@@ -58,7 +65,7 @@ export function App() {
           ))}
         </nav>
         <div className="flex-1" />
-        <div className="flex items-center gap-2 ml-3">
+        <div className="flex items-center gap-2 ms-3">
           <span className="text-sm opacity-90">{me.data.display_name}</span>
           {ROLE_LABELS[me.data.role] && ROLE_LABELS[me.data.role] !== me.data.display_name && (
             <span className="badge badge-sm badge-outline text-primary-content border-primary-content/40">
@@ -72,8 +79,11 @@ export function App() {
         <button
           className="btn btn-sm btn-ghost text-primary-content"
           onClick={async () => {
-            await api.logout();
-            window.location.reload();
+            try {
+              await api.logout();
+            } finally {
+              window.location.reload();
+            }
           }}
         >
           خروج

@@ -147,7 +147,7 @@ async def test_adopt_unstamped_create_all(migration_db, monkeypatch):
     status, msg = await adopt()
     assert status == 0, msg
     async with migration_db.connect() as conn:
-        assert await conn.scalar(text('SELECT version_num FROM alembic_version')) == 'f12a810bc905'
+        assert await conn.scalar(text('SELECT version_num FROM alembic_version')) == 'f12a810bc906'
         assert (await conn.execute(text('SELECT id,type FROM classroom'))).one() == (12, 'lab')
         assert await conn.scalar(text('SELECT count(*) FROM room_kind')) == 9
     assert (await adopt())[0] != 0  # never re-stamp an existing migration history

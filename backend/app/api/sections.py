@@ -1,6 +1,6 @@
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import delete, select
 
@@ -10,6 +10,7 @@ from app.models.auth import Role
 from app.schemas.teaching import SectionRead, SectionWrite
 from app.services.auth import require_role
 from app.services.room_kinds import require_assignable_kind
+from app.services.teacher_identity import normalise
 from app.services.teaching_rules import ensure_capable_teacher
 
 router = APIRouter(prefix="/sections", tags=["Sections"])
@@ -47,6 +48,8 @@ async def _group_ids(session: AsyncSession, section_id: int) -> List[int]:
 async def list_sections(project_id: int, session: AsyncSession = Depends(get_session)):
     stmt = select(Section).where(Section.project_id == project_id).order_by(Section.id)
     sections = (await session.execute(stmt)).scalars().all()
+    if not sections:
+        return []
     # یک پرسش به‌جای یکی به‌ازای هر بخش: با ۱۱۱۸ بخش، نسخهٔ تنبل ۱۱۱۸
     # رفت‌وبرگشت دیتابیس داشت و صفحهٔ پروژه چند ثانیه معطل می‌شد.
     group_rows = (
@@ -70,8 +73,8 @@ async def sections_view(
     project_id: int,
     q: str = "",
     department: str = "",
-    page: int = 1,
-    size: int = 50,
+    page: int = Query(1, ge=1),
+    size: int = Query(50, ge=1, le=500),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """فهرست صفحه‌بندی‌شدهٔ بخش‌ها همراه نام درس/استاد و گروه آموزشی.
@@ -87,45 +90,43 @@ async def sections_view(
     conditions = [Section.project_id == project_id]
     if department:
         conditions.append(Course.department == department)
-    needle = q.strip()
+    needle = normalise(q)
     if needle:
         conditions.append(
             or_(
                 Course.name.contains(needle),
                 Course.code.contains(needle),
                 Section.code.contains(needle),
+                Teacher.name.contains(needle),
             )
         )
 
-    base = select(Section, Course).join(Course, Course.id == Section.course_id).where(*conditions)
+    base = (
+        select(Section, Course, Teacher.name)
+        .join(Course, Course.id == Section.course_id)
+        .outerjoin(Teacher, Teacher.id == Section.teacher_id)
+        .where(*conditions)
+    )
     total = (
         await session.execute(
-            select(func.count()).select_from(Section).join(Course, Course.id == Section.course_id).where(*conditions)
+            select(func.count())
+            .select_from(Section)
+            .join(Course, Course.id == Section.course_id)
+            .outerjoin(Teacher, Teacher.id == Section.teacher_id)
+            .where(*conditions)
         )
     ).scalar_one()
 
     rows = (
         await session.execute(
             base.order_by(Course.department, Course.code, Section.code)
-            .offset(max(0, page - 1) * size)
+            .offset((page - 1) * size)
             .limit(size)
         )
     ).all()
 
-    teacher_ids = {section.teacher_id for section, _ in rows if section.teacher_id}
-    names: dict[int, str] = {}
-    if teacher_ids:
-        names = {
-            teacher.id: teacher.name
-            for teacher in (
-                await session.execute(select(Teacher).where(Teacher.id.in_(teacher_ids)))
-            )
-            .scalars()
-            .all()
-        }
-
     items = []
-    for section, course in rows:
+    for section, course, teacher_name in rows:
         units = course.units or 2
         meetings = section.meetings_override or (units // 2 + units % 2)
         items.append(
@@ -138,7 +139,7 @@ async def sections_view(
                 "degree": "—",
                 "department": course.department,
                 "teacher_id": section.teacher_id,
-                "teacher_name": names.get(section.teacher_id or 0, ""),
+                "teacher_name": teacher_name or "",
                 "population": section.population,
                 "meetings": meetings,
                 "week_parity": _PARITY_FA.get(getattr(section.week_parity, "value", str(section.week_parity)), ""),

@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, type AvailabilityWindow } from "../lib/api";
-
-const DAYS = ["شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه"];
-const fa = (n: number | string) => String(n).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
+import { DAYS, fa } from "../lib/format";
 
 function toSet(windows: AvailabilityWindow[]): Set<string> {
   const set = new Set<string>();
@@ -39,11 +37,25 @@ export function WeeklyPlanner({ projectId, teacherId }: { projectId: number; tea
   });
   const [filled, setFilled] = useState<Set<string>>(new Set());
   const [state, setState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [confirmClear, setConfirmClear] = useState(false);
   const timer = useRef<number | null>(null);
   const loaded = useRef(false);
 
   useEffect(() => {
     loaded.current = false;
+    setFilled(new Set());
+    setState("idle");
+    setConfirmClear(false);
+    if (timer.current) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+    return () => {
+      if (timer.current) {
+        window.clearTimeout(timer.current);
+        timer.current = null;
+      }
+    };
   }, [teacherId, projectId]);
   useEffect(() => {
     if (saved.data && !loaded.current) {
@@ -65,7 +77,8 @@ export function WeeklyPlanner({ projectId, teacherId }: { projectId: number; tea
   }, [slots.data]);
 
   const save = useMutation({
-    mutationFn: (next: Set<string>) => api.setAvailability(teacherId, projectId, toWindows(next, days, ordinals)),
+    mutationFn: (payload: { tid: number; pid: number; windows: AvailabilityWindow[] }) =>
+      api.setAvailability(payload.tid, payload.pid, payload.windows),
     onMutate: () => setState("saving"),
     onSuccess: () => setState("saved"),
     onError: () => setState("error")
@@ -73,8 +86,12 @@ export function WeeklyPlanner({ projectId, teacherId }: { projectId: number; tea
 
   const update = (next: Set<string>) => {
     setFilled(next);
+    setConfirmClear(false);
     if (timer.current) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => save.mutate(next), 400);
+    const tid = teacherId;
+    const pid = projectId;
+    const windows = toWindows(next, days, ordinals);
+    timer.current = window.setTimeout(() => save.mutate({ tid, pid, windows }), 400);
   };
 
   const toggle = (day: number, ordinal: number) => {
@@ -101,7 +118,15 @@ export function WeeklyPlanner({ projectId, teacherId }: { projectId: number; tea
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-base-100 p-4 shadow">
-        <div className="radial-progress text-primary" style={{ "--value": (activeDays / days.length) * 100, "--size": "3.5rem" } as React.CSSProperties} role="progressbar">
+        <div
+          className="radial-progress text-primary"
+          style={{ "--value": Math.round((activeDays / days.length) * 100), "--size": "3.5rem" } as React.CSSProperties}
+          role="progressbar"
+          aria-valuenow={activeDays}
+          aria-valuemin={0}
+          aria-valuemax={days.length}
+          aria-label="تعداد روزهای حضور"
+        >
           <span className="text-sm font-bold">{fa(activeDays)}/{fa(days.length)}</span>
         </div>
         <div className="flex-1 min-w-[12rem]">
@@ -111,7 +136,16 @@ export function WeeklyPlanner({ projectId, teacherId }: { projectId: number; tea
         <span className={`badge ${state === "error" ? "badge-error" : state === "saved" ? "badge-success" : "badge-ghost"}`}>
           {state === "saving" ? "در حال ذخیره…" : state === "saved" ? "✓ ذخیره شد" : state === "error" ? "خطا در ذخیره" : "ذخیرهٔ خودکار"}
         </span>
-        <button className="btn btn-sm btn-ghost" onClick={() => update(new Set())}>پاک‌کردن همه</button>
+        {totalSlots > 0 && (
+          confirmClear ? (
+            <div className="flex items-center gap-1">
+              <button className="btn btn-xs btn-error" onClick={() => update(new Set())}>تأیید پاک‌کردن</button>
+              <button className="btn btn-xs btn-ghost" onClick={() => setConfirmClear(false)}>انصراف</button>
+            </div>
+          ) : (
+            <button className="btn btn-sm btn-ghost" onClick={() => setConfirmClear(true)}>پاک‌کردن همه</button>
+          )
+        )}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">

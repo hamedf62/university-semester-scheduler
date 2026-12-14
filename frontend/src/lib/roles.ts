@@ -21,6 +21,16 @@ export function canEditContent(me?: Me): boolean {
   return !!me && ["scheduler", ...DEPT].includes(me.role);
 }
 
+/** مدیریت و ویرایش زمان‌بندی اساتید: مدیر سامانه، مدیر آموزش، مدیر گروه و کارشناس گروه. */
+export function canManageAvailability(me?: Me): boolean {
+  return !!me && ["scheduler", "education_admin", ...DEPT].includes(me.role);
+}
+
+/** تعریف و تغییر دروس: فقط مدیر سامانه و مدیر آموزش. */
+export function canEditCourses(me?: Me): boolean {
+  return !!me && ["scheduler", "education_admin"].includes(me.role);
+}
+
 /** فقط مدیر سامانه مجاز به اجرای بهینه‌سازی و مدیریت کاربران است. */
 export function canPlan(me?: Me): boolean {
   return me?.role === "scheduler";
@@ -62,10 +72,17 @@ export function navFor(me: Me): { to: string; label: string }[] {
     links.push({ to: "/projects", label: "ترم‌ها" }, { to: "/teachers", label: "اساتید" });
   }
   if (role === "education_admin") {
-    links.push({ to: "/teachers", label: "اساتید" }, { to: "/projects", label: "ترم‌ها" });
+    links.push(
+      { to: "/catalog", label: "دروس و منابع" },
+      { to: "/teachers", label: "اساتید" },
+      { to: "/projects", label: "ترم‌ها" }
+    );
   }
-  if (canEditContent(me) || me.teacher_id) {
-    links.push({ to: "/availability", label: canEditContent(me) ? "برنامهٔ حضور اساتید" : "برنامهٔ حضور من" });
+  if (canManageAvailability(me) || me.teacher_id) {
+    links.push({
+      to: "/availability",
+      label: canManageAvailability(me) ? "برنامهٔ حضور اساتید" : "برنامهٔ حضور من"
+    });
   }
 
   links.push({ to: "/schedule", label: "برنامهٔ هفتگی" });

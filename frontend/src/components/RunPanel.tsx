@@ -70,21 +70,29 @@ export function RunPanel({ projectId, onCompleted, disabled, disabledReason }: P
     queryFn: () => api.runStatus(runId!),
     enabled: Boolean(runId),
     refetchInterval: (query) => {
+      if (query.state.status === "error") return false;
       const value = query.state.data as RunStatus | undefined;
       if (!value) return 700;
       return value.status === "completed" || value.status === "failed" ? false : 900;
     }
   });
 
+  const finished = status.data?.status === "completed";
+  const failed = status.data?.status === "failed" || status.isError;
+
   useEffect(() => {
-    if (!runId) return;
+    if (!runId || finished || failed) return;
     const timer = window.setInterval(() => {
       if (startedAt.current) setElapsed(Math.round((Date.now() - startedAt.current) / 1000));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [runId]);
+  }, [runId, finished, failed]);
 
-  const finished = status.data?.status === "completed";
+  useEffect(() => {
+    if (status.isError && status.error instanceof Error) {
+      setError(status.error.message);
+    }
+  }, [status.isError, status.error]);
   useEffect(() => {
     if (finished && runId && onCompleted) onCompleted(runId);
   }, [finished, runId, onCompleted]);

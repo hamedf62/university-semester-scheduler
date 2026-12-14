@@ -13,14 +13,23 @@ class Course(SQLModel, table=True):
     name: str = Field(index=True)
     #: واحد درس — تنها منبع تعیین تعداد جلسات (هر واحد = یک جلسهٔ ۲ ساعته
     #: در چرخهٔ دو هفته‌ای).
-    units: int = Field(default=3, ge=1, le=6)
-    units_practical: int = Field(default=0, ge=0, le=6)
+    units: int = Field(default=3, ge=0, le=24)
+    units_practical: int = Field(default=0, ge=0, le=24)
     required_room_type: str = Field(default="normal", max_length=64, foreign_key="room_kind.code")
     min_population: int = Field(default=5, ge=1)
     max_population: int = Field(default=80, ge=1)
-    #: گروه آموزشیِ ارائه‌دهنده (مدیریت، مشاوره، ...). در فایل گلستان ستون
+    #: گروه آموزشیِ ارائه‌دهنده (مدیریت، حسابداری، ...). در فایل گلستان ستون
     #: «گروه آموزشي درس» است و محور اصلی فیلتر و نمای هفتگی گروه‌ها.
     department: str = Field(default="", index=True)
+    department_code: str = Field(default="", index=True)
+    #: مقطع درس (کارشناسی، کارشناسی ناپیوسته، کاردانی، تحصیلات تکمیلی، دکتری).
+    degree_level: str = Field(default="", index=True)
+    #: نوع درس (پایه، اصلی، تخصصی، اختیاری، جبرانی، عمومی، مهارتی).
+    course_type: str = Field(default="")
+    #: حالت درس (عادی، پایان‌نامه، رساله، کارآموزی، پروژه).
+    course_mode: str = Field(default="عادی")
+    is_active: bool = Field(default=True, index=True)
+    is_schedulable: bool = Field(default=True)
     faculty_id: Optional[int] = Field(default=None, foreign_key="faculty.id")
 
 

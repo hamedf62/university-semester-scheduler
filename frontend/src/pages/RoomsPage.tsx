@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, DoorOpen, Filter, Plus, Search, Wrench } from "lucide-react";
 import { api, type Faculty } from "../lib/api";
-import { fa } from "../lib/format";
+import { fa, fold } from "../lib/format";
 import { useMe } from "../lib/roles";
 import { ProjectPicker } from "../components/ProjectPicker";
 import { RoomKindSelect } from "../components/RoomKindSelect";
@@ -38,16 +38,32 @@ export function RoomsPage() {
     }
   });
 
-  const kindLabel = (kCode: string) => kinds.data?.find((k) => k.code === kCode)?.label ?? kCode;
+  const kindLabelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const k of kinds.data ?? []) map.set(k.code, k.label);
+    return map;
+  }, [kinds.data]);
+  const facultyNameMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const f of faculties.data?.items ?? []) map.set(f.id, f.name);
+    return map;
+  }, [faculties.data]);
+  const stateById = useMemo(() => {
+    const map = new Map<number, { in_term_active: boolean; note?: string }>();
+    for (const s of states.data ?? []) map.set(s.id, s);
+    return map;
+  }, [states.data]);
+
+  const kindLabel = (kCode: string) => kindLabelMap.get(kCode) ?? kCode;
   const facultyName = (fid: number | null | undefined) =>
-    fid ? faculties.data?.items.find((f) => f.id === fid)?.name ?? `دانشکده ${fid}` : "مشترک دانشگاه";
+    fid ? facultyNameMap.get(fid) ?? `دانشکده ${fid}` : "مشترک دانشگاه";
 
   const filteredRooms = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = fold(search);
     return (rooms.data?.items ?? []).filter((r) => {
       if (kindFilter !== "all" && r.type !== kindFilter) return false;
       if (!q) return true;
-      return `${r.code} ${r.name} ${r.building}`.toLowerCase().includes(q);
+      return fold(`${r.code} ${r.name} ${r.building}`).includes(q);
     });
   }, [rooms.data, kindFilter, search]);
 
@@ -233,8 +249,15 @@ export function RoomsPage() {
                 </tr>
               </thead>
               <tbody>
+                {rooms.isLoading && (
+                  <tr>
+                    <td colSpan={8} className="py-8 text-center">
+                      <span className="loading loading-spinner loading-sm text-primary" />
+                    </td>
+                  </tr>
+                )}
                 {filteredRooms.map((r) => {
-                  const state = states.data?.find((s) => s.id === r.id);
+                  const state = stateById.get(r.id);
                   return (
                     <tr key={r.id}>
                       <td className="font-mono text-xs">{r.code}</td>

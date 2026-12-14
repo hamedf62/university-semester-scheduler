@@ -8,7 +8,10 @@ export function ProjectPicker({
 }: { value: number | null; onChange: (id: number) => void }) {
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   useEffect(() => {
-    if (value === null && projects.data?.length) onChange(projects.data[0].id);
+    if (value === null && projects.data?.length) {
+      const active = projects.data.find((p) => p.is_active) ?? projects.data[0];
+      onChange(active.id);
+    }
   }, [value, projects.data, onChange]);
   return (
     <label className="flex items-center gap-2">

@@ -2,9 +2,10 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy.exc import IntegrityError
 
 from app.api import (
     admin,
@@ -40,6 +41,25 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan, title="University Semester Scheduler API")
 
+
+@app.exception_handler(IntegrityError)
+async def integrity_error_handler(_request: Request, exc: IntegrityError):
+    msg = str(exc.orig or exc).lower()
+    if "unique" in msg or "duplicate" in msg:
+        return JSONResponse(
+            status_code=409,
+            content={"detail": "این رکورد یا کد تکراری است و قبلاً ثبت شده است."},
+        )
+    if "foreign key" in msg or "violates foreign key" in msg:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "ارجاع نامعتبر است؛ رکورد مرتبط یافت نشد."},
+        )
+    return JSONResponse(
+        status_code=400,
+        content={"detail": "خطای یکپارچگی داده‌ها رخ داد."},
+    )
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -64,6 +84,7 @@ for router in (
     org.faculty_router,
     org.program_router,
     org.term_router,
+    catalog.course_router,
     teachers.router,
     projects.router,
     timeslots.router,
@@ -72,7 +93,6 @@ for router in (
     app.include_router(router, prefix="/api", dependencies=_authenticated)
 
 for router in (
-    catalog.course_router,
     catalog.room_router,
     room_kinds.router,
     catalog.group_router,

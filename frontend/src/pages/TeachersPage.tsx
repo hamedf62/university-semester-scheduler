@@ -5,13 +5,14 @@ import {
 } from "../lib/api";
 import { CourseTeacherDndBoard } from "../components/CourseTeacherDndBoard";
 import { GolestanSyncDialog } from "../components/GolestanSyncDialog";
-import { fa } from "../lib/format";
+import { fa, fold } from "../lib/format";
 import { canEditContent, canSyncGolestan, useMe } from "../lib/roles";
 
-type Filter = "all" | "no-id" | "no-course" | "inactive";
+type Filter = "all" | "no-availability" | "no-id" | "no-course" | "inactive";
 
 const FILTERS: { key: Filter; label: string }[] = [
   { key: "all", label: "همه" },
+  { key: "no-availability", label: "بدون زمان‌بندی (پیامک)" },
   { key: "no-id", label: "بدون شناسه" },
   { key: "no-course", label: "بدون درس" },
   { key: "inactive", label: "غیرفعال" }
@@ -27,15 +28,6 @@ const EMPTY: TeacherInput = {
  *  رندر همهٔ آن‌ها با هم مرورگر را قفل می‌کند. */
 const PAGE = 200;
 
-/** ارقام فارسی/عربی و نیم‌فاصله را برای جست‌وجو یکدست می‌کند. */
-function fold(value: string): string {
-  return value
-    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
-    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
-    .replace(/ي/g, "ی").replace(/ك/g, "ک").replace(/\u200c/g, " ")
-    .toLowerCase();
-}
-
 export function TeachersPage() {
   const me = useMe();
   const editable = canEditContent(me);
@@ -49,12 +41,24 @@ export function TeachersPage() {
   const [draft, setDraft] = useState<TeacherInput>(EMPTY);
   const [showForm, setShowForm] = useState(false);
   const [courseTarget, setCourseTarget] = useState<TeacherOverview | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<TeacherOverview | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showGolestan, setShowGolestan] = useState(false);
   const formRef = useRef<HTMLDialogElement>(null);
   const courseRef = useRef<HTMLDialogElement>(null);
 
-  const teachers = useQuery({ queryKey: ["teachers-overview"], queryFn: () => api.teacherOverview() });
+  const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
+  const [courseProject, setCourseProject] = useState<number>(0);
+  const projectId = courseProject || projects.data?.[0]?.id || 0;
+  const overviewProjectId = viewMode === "dnd" && projectId ? projectId : undefined;
+
+  const teachers = useQuery({
+    queryKey: ["teachers-overview", overviewProjectId ?? "all"],
+    queryFn: () =>
+      overviewProjectId !== undefined
+        ? api.teacherOverview({ project_id: overviewProjectId })
+        : api.teacherOverview()
+  });
   const courses = useQuery({ queryKey: ["courses"], queryFn: () => api.listAll<Course>("courses") });
   const faculties = useQuery({ queryKey: ["faculties"], queryFn: () => api.list<Faculty>("faculties", { size: 50 }) });
   const kinds = useQuery({ queryKey: ["room-kinds"], queryFn: api.roomKinds });
@@ -66,8 +70,9 @@ export function TeachersPage() {
 
   const assignDnd = useMutation({
     mutationFn: async ({ teacherId, courseId, add }: { teacherId: number; courseId: number; add: boolean }) => {
+      if (!projectId) return;
       const target = (teachers.data ?? []).find((t) => t.id === teacherId);
-      if (!target || !projectId) return;
+      if (!target) return;
       const next = add
         ? Array.from(new Set([...target.course_ids, courseId]))
         : target.course_ids.filter((id) => id !== courseId);
@@ -90,18 +95,60 @@ export function TeachersPage() {
     const all = teachers.data ?? [];
     const pattern = fold(needle.trim());
     return all.filter((teacher) => {
+      if (filter === "no-availability" && (!teacher.is_active || (teacher.availability_windows ?? 0) > 0)) return false;
       if (filter === "no-id" && teacher.code && teacher.national_code) return false;
       if (filter === "no-course" && teacher.course_ids.length > 0) return false;
       if (filter === "inactive" && teacher.is_active) return false;
       if (!pattern) return true;
       return fold(
-        `${teacher.first_name} ${teacher.last_name} ${teacher.code ?? ""} ${teacher.national_code ?? ""}`
+        `${teacher.first_name} ${teacher.last_name} ${teacher.code ?? ""} ${teacher.national_code ?? ""} ${teacher.mobile ?? ""} ${teacher.department ?? ""}`
       ).includes(pattern);
     });
   }, [teachers.data, filter, needle]);
 
-  const missingIdentity = (teachers.data ?? []).filter((t) => !t.code && !t.national_code).length;
-  const withoutCourses = (teachers.data ?? []).filter((t) => t.course_ids.length === 0).length;
+  const { missingIdentity, withoutCourses, withoutAvailability } = useMemo(() => {
+    let missing = 0;
+    let noCourses = 0;
+    let noAvail = 0;
+    for (const t of teachers.data ?? []) {
+      if (!t.code && !t.national_code) missing += 1;
+      if (t.course_ids.length === 0) noCourses += 1;
+      if (t.is_active && (t.availability_windows ?? 0) === 0) noAvail += 1;
+    }
+    return { missingIdentity: missing, withoutCourses: noCourses, withoutAvailability: noAvail };
+  }, [teachers.data]);
+
+  const copyMobilesForSms = async () => {
+    const mobiles = [...new Set(rows.map((t) => t.mobile?.trim()).filter(Boolean) as string[])];
+    if (mobiles.length === 0) {
+      setNotice("هیچ شماره موبایلی برای این فهرست ثبت نشده است.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(mobiles.join("\n"));
+      setNotice(`${fa(mobiles.length)} شماره موبایل برای ارسال پیامک کپی شد.`);
+    } catch {
+      setNotice("کپی خودکار در این مرورگر ممکن نشد؛ از دکمهٔ خروجی CSV استفاده کنید.");
+    }
+  };
+
+  const downloadSmsCsv = () => {
+    const header = "نام,نام خانوادگی,گروه آموزشی,شماره موبایل";
+    const lines = rows.map((t) =>
+      [t.first_name, t.last_name, t.department ?? "", t.mobile ?? ""]
+        .map((v) => `"${String(v).replace(/"/g, '""')}"`)
+        .join(",")
+    );
+    const blob = new Blob(["\uFEFF" + [header, ...lines].join("\n")], {
+      type: "text/csv;charset=utf-8;"
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "teachers-missing-availability.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
   const show = useMemo(() => rows.slice(0, shown), [rows, shown]);
 
   const refresh = async () => {
@@ -159,10 +206,6 @@ export function TeachersPage() {
     },
     onError: (error: Error) => setNotice(error.message)
   });
-
-  const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
-  const [courseProject, setCourseProject] = useState<number | null>(null);
-  const projectId = courseProject ?? projects.data?.[0]?.id ?? 0;
 
   const courseIds = useQuery({
     queryKey: ["teacher-courses", courseTarget?.id, projectId],
@@ -240,11 +283,25 @@ export function TeachersPage() {
         )}
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="اساتید ثبت‌شده" value={fa(teachers.data?.length ?? 0)} />
+        <button
+          type="button"
+          className="text-right cursor-pointer"
+          onClick={() => { setViewMode("table"); setFilter("no-availability"); setShown(PAGE); }}
+        >
+          <Stat label="بدون زمان‌بندی (نیازمند پیامک)" value={fa(withoutAvailability)} tone="warning" />
+        </button>
         <Stat label="بدون شناسه (شمارهٔ استادی/کد ملی)" value={fa(missingIdentity)} tone="warning" />
         <Stat label="بدون درس تعریف‌شده" value={fa(withoutCourses)} tone="warning" />
       </div>
+
+      {notice && (
+        <div className="alert alert-info alert-soft py-2 text-sm">
+          <span>{notice}</span>
+          <button className="btn btn-ghost btn-xs" onClick={() => setNotice(null)}>×</button>
+        </div>
+      )}
 
       {viewMode === "dnd" && editable && (
         <div className="space-y-3">
@@ -300,10 +357,20 @@ export function TeachersPage() {
             </span>
           </div>
 
-          {notice && (
-            <div className="alert alert-info alert-soft py-2 text-sm">
-              <span>{notice}</span>
-              <button className="btn btn-ghost btn-xs" onClick={() => setNotice(null)}>×</button>
+          {filter === "no-availability" && rows.length > 0 && (
+            <div className="alert alert-warning alert-soft py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span>
+                {fa(rows.length)} استاد فعال هنوز زمان حضور خود را برای ترم فعال ثبت نکرده‌اند
+                ({fa(rows.filter((t) => Boolean(t.mobile?.trim())).length)} نفر دارای شماره موبایل).
+              </span>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="btn btn-xs btn-warning" onClick={copyMobilesForSms}>
+                  کپی شماره‌های موبایل برای پیامک
+                </button>
+                <button type="button" className="btn btn-xs btn-outline" onClick={downloadSmsCsv}>
+                  خروجی CSV برای پیامک
+                </button>
+              </div>
             </div>
           )}
 
@@ -336,6 +403,14 @@ export function TeachersPage() {
                         <div className="text-[11px] text-base-content/40">
                           {[teacher.rank, teacher.employment].filter(Boolean).join(" — ")}
                         </div>
+                      )}
+                      {teacher.mobile && (
+                        <div className="text-[11px] font-mono text-base-content/60 mt-0.5">
+                          📱 {fa(teacher.mobile)}
+                        </div>
+                      )}
+                      {teacher.is_active && (teacher.availability_windows ?? 0) === 0 && (
+                        <span className="badge badge-warning badge-outline badge-xs mt-1 me-1">بدون زمان‌بندی</span>
                       )}
                       {!teacher.code && !teacher.national_code && (
                         <span className="badge badge-warning badge-xs mt-1">شناسه ندارد</span>
@@ -390,9 +465,7 @@ export function TeachersPage() {
                               );
                               return;
                             }
-                            if (window.confirm(`استاد «${teacher.first_name} ${teacher.last_name}» حذف شود؟`)) {
-                              remove.mutate(teacher.id);
-                            }
+                            setDeleteTarget(teacher);
                           }}
                         >
                           حذف
@@ -603,6 +676,33 @@ export function TeachersPage() {
         onClose={() => setShowGolestan(false)}
         onApplied={refresh}
       />
+
+      {deleteTarget && (
+        <div className="modal modal-open" role="dialog" aria-modal="true">
+          <div className="modal-box max-w-sm">
+            <h3 className="font-bold text-base">حذف استاد</h3>
+            <p className="py-3 text-sm">
+              آیا از حذف استاد «{deleteTarget.first_name} {deleteTarget.last_name}» مطمئن هستید؟
+            </p>
+            <div className="modal-action">
+              <button className="btn btn-ghost btn-sm" onClick={() => setDeleteTarget(null)}>
+                انصراف
+              </button>
+              <button
+                className="btn btn-error btn-sm"
+                disabled={remove.isPending}
+                onClick={() => {
+                  remove.mutate(deleteTarget.id);
+                  setDeleteTarget(null);
+                }}
+              >
+                حذف
+              </button>
+            </div>
+          </div>
+          <div className="modal-backdrop" onClick={() => setDeleteTarget(null)} />
+        </div>
+      )}
     </section>
   );
 }

@@ -88,6 +88,7 @@ async def test_roster_readiness(scheduler_client, session):
     client = scheduler_client
     _, a = _term_and_project(client, 'A')
     _, b = _term_and_project(client, 'B')
+    assert client.post(f'/api/projects/{a}/activate').status_code == 200
     data = _base(client)
     tid, cid = data['teacher']['id'], data['course']['id']
     invited = Teacher(name='Invited', code='i')

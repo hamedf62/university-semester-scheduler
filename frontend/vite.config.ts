@@ -14,7 +14,21 @@ export default defineConfig({
       "/api": { target: process.env.VITE_API_TARGET ?? "http://localhost:8000", changeOrigin: true }
     }
   },
-  build: { outDir: "dist" },
+  build: {
+    outDir: "dist",
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "vendor-react", test: /node_modules\/(react|react-dom|react-router-dom|scheduler)/ },
+            { name: "vendor-query", test: /node_modules\/@tanstack\/react-query/ },
+            { name: "vendor-dnd", test: /node_modules\/@dnd-kit/ },
+            { name: "vendor-icons", test: /node_modules\/lucide-react/ }
+          ]
+        }
+      }
+    }
+  },
   test: {
     environment: "jsdom",
     globals: true,

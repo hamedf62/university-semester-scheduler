@@ -30,7 +30,10 @@ export function OfferingsPage() {
     return [...map.entries()];
   }, [offerings.data]);
 
-  const rows = (offerings.data ?? []).filter((o) => programId === null || o.program_id === programId);
+  const rows = useMemo(
+    () => (offerings.data ?? []).filter((o) => programId === null || o.program_id === programId),
+    [offerings.data, programId]
+  );
   const bySemester = useMemo(() => {
     const groups = new Map<number, typeof rows>();
     rows.forEach((o) => groups.set(o.semester_no, [...(groups.get(o.semester_no) ?? []), o]));
@@ -76,7 +79,14 @@ export function OfferingsPage() {
         <button className="btn btn-primary btn-sm" disabled={save.isPending || projectId === null}
           onClick={() => save.mutate()}>ذخیره</button>
       </div>
-      {message && <div className="alert alert-info py-2">{message}</div>}
+      {message && (
+        <div className={`alert py-2 ${save.isError ? "alert-error" : "alert-success"}`}>{message}</div>
+      )}
+      {offerings.isLoading && (
+        <div className="p-8 flex justify-center">
+          <span className="loading loading-spinner loading-md text-primary" />
+        </div>
+      )}
       {offerings.isError && <div className="alert alert-error">{(offerings.error as Error).message}</div>}
       {!offerings.isLoading && rows.length === 0 && (
         <div className="alert">درسی در رشته‌های شما تعریف نشده است. با مدیر سامانه تماس بگیرید.</div>

@@ -9,12 +9,14 @@ export interface Page<T> {
 }
 export interface Term {
   id: number; code: string; year: number; semester: number;
+  semester_label?: string;
   start_date: string; end_date: string;
   start_date_jalali: string; end_date_jalali: string;
   total_weeks: number; is_active: boolean;
 }
 export interface TermInput {
-  code: string; start_date_jalali: string; end_date_jalali: string;
+  code: string; year?: number; semester?: number;
+  start_date_jalali: string; end_date_jalali: string;
   total_weeks: number; is_active: boolean;
 }
 export interface Faculty { id: number; name: string; code: string }
@@ -25,6 +27,8 @@ export interface Program {
 export interface Course {
   id: number; code: string; name: string; units: number; units_practical: number;
   required_room_type: string; min_population: number; max_population: number;
+  department?: string; department_code?: string; degree_level?: string;
+  course_type?: string; course_mode?: string; is_active?: boolean; is_schedulable?: boolean;
   faculty_id: number | null;
 }
 export interface Classroom {
@@ -95,6 +99,7 @@ export interface GolestanSyncRequest {
 }
 export interface TeacherOverview extends Teacher {
   course_ids: number[]; temporary_code: boolean; sections: number; terms: number;
+  availability_windows?: number;
 }
 export interface ProjectTeacher extends Teacher {
   windows: number; sections: number; max_sessions_override: number | null;
@@ -224,6 +229,12 @@ export interface TermCohort {
   population: number; is_overridden: boolean; note: string;
 }
 
+let _onUnauthorized: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  _onUnauthorized = handler;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     credentials: "include",
@@ -231,12 +242,27 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init
   });
   if (!response.ok) {
+    if (response.status === 401 && path !== "/auth/login" && path !== "/auth/me") {
+      _onUnauthorized?.();
+    }
     let detail = `HTTP ${response.status}`;
-    try {
-      const body = await response.json();
-      detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
-    } catch {
-      detail = await response.text();
+    const raw = await response.text();
+    if (raw) {
+      try {
+        const body = JSON.parse(raw);
+        if (typeof body?.detail === "string" && body.detail.trim()) {
+          detail = body.detail;
+        } else if (body?.detail && typeof body.detail === "object") {
+          detail =
+            typeof body.detail.message === "string" && body.detail.message.trim()
+              ? body.detail.message
+              : JSON.stringify(body.detail);
+        } else {
+          detail = raw;
+        }
+      } catch {
+        detail = raw;
+      }
     }
     throw new Error(detail);
   }
@@ -276,6 +302,30 @@ export const api = {
     }
     return { items, total: first.total, page: 1, size: items.length };
   },
+  importCoursesExcel: async (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const response = await fetch(`${API_BASE}/courses/import-excel`, {
+      method: "POST",
+      credentials: "include",
+      body: form
+    });
+    const raw = await response.text();
+    if (!response.ok) {
+      let msg = `HTTP ${response.status}`;
+      try {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.detail === "string") msg = parsed.detail;
+      } catch {
+        if (raw) msg = raw;
+      }
+      throw new Error(msg);
+    }
+    return JSON.parse(raw) as {
+      created: number; updated: number; skipped: number;
+      faculties_created: number; programs_created: number; departments: string[];
+    };
+  },
   create: <T>(resource: string, body: unknown, params = "") =>
     request<T>(`/${resource}${params}`, { method: "POST", body: JSON.stringify(body) }),
   update: <T>(resource: string, id: number, body: unknown, params = "") =>
@@ -294,6 +344,7 @@ export const api = {
 
   terms: () => request<Term[]>("/terms"),
   projects: () => request<Project[]>("/projects"),
+  activateProject: (id: number) => request<Project>(`/projects/${id}/activate`, { method: "POST" }),
   createTerm: (body: TermInput) => request<Term>("/terms", { method: "POST", body: JSON.stringify(body) }),
   timeslots: () => request<TimeSlot[]>("/timeslots"),
 

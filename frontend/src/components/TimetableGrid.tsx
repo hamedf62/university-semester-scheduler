@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ScheduleRow } from "../lib/api";
 import {
-  DAYS, ORDINALS, colorFor, dayName, fa, slotLabel, weekLabel
+  DAYS, ORDINALS, colorFor, dayName, fa, fold, slotLabel, weekLabel
 } from "../lib/format";
 
 export interface TimetableRow extends ScheduleRow {
@@ -58,8 +58,17 @@ export function TimetableGrid({ rows, overviewByDefault = true, height = "auto" 
     return [...names].sort((a, b) => a.localeCompare(b, "fa"));
   }, [rows]);
 
-  const needle = query.trim();
+  const needle = fold(query);
   const focused = Boolean(department || teacher || room || needle);
+
+  useEffect(() => {
+    if (!detail) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDetail(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [detail]);
 
   const filtered = useMemo(() => {
     const matchesWeek = (row: TimetableRow) => {
@@ -73,10 +82,12 @@ export function TimetableGrid({ rows, overviewByDefault = true, height = "auto" 
       if (room && row.room_name !== room) return false;
       if (!matchesWeek(row)) return false;
       if (needle) {
-        const haystack = [
-          row.course_name, row.course_code, row.teacher_name, row.room_name,
-          row.group_names, row.section_code
-        ].join(" ");
+        const haystack = fold(
+          [
+            row.course_name, row.course_code, row.teacher_name, row.room_name,
+            row.group_names, row.section_code
+          ].join(" ")
+        );
         if (!haystack.includes(needle)) return false;
       }
       return true;
@@ -98,6 +109,14 @@ export function TimetableGrid({ rows, overviewByDefault = true, height = "auto" 
     }
     return map;
   }, [filtered]);
+
+  const cellTopDepts = useMemo(() => {
+    const map = new Map<string, [string, number][]>();
+    for (const [key, items] of cells.entries()) {
+      map.set(key, topDepartments(items));
+    }
+    return map;
+  }, [cells]);
 
   const pickedRows = picked ? cells.get(picked) ?? [] : [];
 
@@ -203,7 +222,7 @@ export function TimetableGrid({ rows, overviewByDefault = true, height = "auto" 
         {department && <span className="badge badge-sm badge-outline">{department}</span>}
         {teacher && <span className="badge badge-sm badge-outline">{teacher}</span>}
         {room && <span className="badge badge-sm badge-outline">{room}</span>}
-        {overview && rows.length > filtered.length + 200 && (
+        {overview && filtered.length > 200 && (
           <span className="text-warning">برای دیدن جزئیات، گروه آموزشی یا استاد را انتخاب کنید.</span>
         )}
       </div>
@@ -250,7 +269,7 @@ export function TimetableGrid({ rows, overviewByDefault = true, height = "auto" 
                                 <span className="text-[10px] text-base-content/50">{dayName(day)}</span>
                               </div>
                               <div className="mt-1 flex flex-wrap gap-0.5">
-                                {topDepartments(items).map(([name, count]) => (
+                                {(cellTopDepts.get(key) ?? []).map(([name, count]) => (
                                   <span
                                     key={name}
                                     className="rounded px-1 text-[10px] text-white/95"
@@ -328,7 +347,7 @@ export function TimetableGrid({ rows, overviewByDefault = true, height = "auto" 
       )}
 
       {detail && (
-        <div className="modal modal-open" role="dialog" onClick={() => setDetail(null)}>
+        <div className="modal modal-open" role="dialog" aria-modal="true" onClick={() => setDetail(null)}>
           <div className="modal-box max-w-lg" onClick={(event) => event.stopPropagation()}>
             <h3 className="text-lg font-bold">{detail.course_name}</h3>
             <p className="text-sm text-base-content/60">

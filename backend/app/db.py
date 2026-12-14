@@ -5,7 +5,11 @@ from sqlmodel import SQLModel
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./scheduler.db")
 
-engine = create_async_engine(DATABASE_URL, echo=False, future=True)
+_engine_kwargs: dict = {"echo": False, "future": True}
+if not DATABASE_URL.startswith("sqlite"):
+    _engine_kwargs.update({"pool_pre_ping": True, "pool_recycle": 1800})
+
+engine = create_async_engine(DATABASE_URL, **_engine_kwargs)
 _session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 

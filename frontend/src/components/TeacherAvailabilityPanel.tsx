@@ -16,7 +16,7 @@ const SLOT_END = ["10:00", "12:00", "14:00", "16:00", "18:00", "20:00"];
 export function TeacherAvailabilityPanel({ projectId, teacherId }: Props) {
   const [bulkText, setBulkText] = useState("");
   const [windows, setWindows] = useState<AvailabilityWindow[]>([]);
-  const [status, setStatus] = useState<string | null>(null);
+  const [status, setStatus] = useState<{ text: string; isError: boolean } | null>(null);
   const saveTimer = useRef<number | null>(null);
 
   const slots = useQuery({ queryKey: ["timeslots"], queryFn: api.timeslots });
@@ -27,20 +27,38 @@ export function TeacherAvailabilityPanel({ projectId, teacherId }: Props) {
   });
 
   useEffect(() => {
+    setWindows([]);
+    setStatus(null);
+    if (saveTimer.current) {
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    return () => {
+      if (saveTimer.current) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+    };
+  }, [teacherId, projectId]);
+
+  useEffect(() => {
     if (availability.data) setWindows(availability.data);
   }, [availability.data]);
 
   const save = useMutation({
-    mutationFn: (next: AvailabilityWindow[]) => api.setAvailability(teacherId!, projectId, next),
-    onSuccess: () => setStatus("ذخیره شد"),
-    onError: (error: Error) => setStatus(`خطا: ${error.message}`)
+    mutationFn: (payload: { tid: number; pid: number; next: AvailabilityWindow[] }) =>
+      api.setAvailability(payload.tid, payload.pid, payload.next),
+    onSuccess: () => setStatus({ text: "ذخیره شد", isError: false }),
+    onError: (error: Error) => setStatus({ text: `خطا: ${error.message}`, isError: true })
   });
 
   const scheduleSave = (next: AvailabilityWindow[]) => {
     setWindows(next);
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    const tid = teacherId;
+    const pid = projectId;
     saveTimer.current = window.setTimeout(() => {
-      if (teacherId !== null) save.mutate(next);
+      if (tid !== null) save.mutate({ tid, pid, next });
     }, 250);
   };
 
@@ -48,9 +66,9 @@ export function TeacherAvailabilityPanel({ projectId, teacherId }: Props) {
     mutationFn: () => api.parseAvailability(teacherId!, projectId, bulkText),
     onSuccess: (parsed) => {
       setWindows(parsed);
-      setStatus(`${parsed.length} پنجره ذخیره شد`);
+      setStatus({ text: `${parsed.length} پنجره ذخیره شد`, isError: false });
     },
-    onError: (error: Error) => setStatus(`خطا: ${error.message}`)
+    onError: (error: Error) => setStatus({ text: `خطا: ${error.message}`, isError: true })
   });
 
   const summary = useMemo(
@@ -89,7 +107,9 @@ export function TeacherAvailabilityPanel({ projectId, teacherId }: Props) {
         <span className="text-base-content/60">پنجره‌های فعلی: </span>
         <span>{summary || "—"}</span>
       </div>
-      {status && <p className="text-xs text-success">{status}</p>}
+      {status && (
+        <p className={`text-xs ${status.isError ? "text-error" : "text-success"}`}>{status.text}</p>
+      )}
     </div>
   );
 }

@@ -80,6 +80,30 @@ async def start_run(
     project = await session.get(Project, payload.project_id)
     if project is None:
         raise HTTPException(404, 'project not found')
+    if not project.is_active:
+        raise HTTPException(
+            403,
+            "این پروژه آرشیو شده و غیرقابل تغییر است؛ اجرای برنامه‌ریزی فقط روی پروژهٔ فعال مجاز است.",
+        )
+    active_run = (
+        (
+            await session.execute(
+                select(SolverRun)
+                .where(
+                    SolverRun.project_id == payload.project_id,
+                    SolverRun.status.in_(["queued", "running"]),
+                )
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if active_run is not None:
+        raise HTTPException(
+            409,
+            "یک اجرای برنامه‌ریزی برای این پروژه هم‌اکنون در حال اجرا است؛ لطفاً تا پایان آن صبر کنید.",
+        )
     policy = PlanningPolicy.model_validate_json(project.policy_json)
     if payload.enabled_goals is not None:
         policy = policy.model_copy(update={'enabled_goals': payload.enabled_goals})
@@ -136,12 +160,28 @@ async def run_goals(run_id: str, session: AsyncSession = Depends(get_session)):
     per_group = metrics.get("per_group") or {}
     group_breakdown = []
     if per_group:
+        group_ids = [int(gid_str) for gid_str in per_group]
         groups = {
-            g.id: g for g in (await session.execute(select(StudentGroup))).scalars().all()
+            g.id: g
+            for g in (
+                await session.execute(select(StudentGroup).where(StudentGroup.id.in_(group_ids)))
+            )
+            .scalars()
+            .all()
         }
-        programs = {
-            p.id: p for p in (await session.execute(select(Program))).scalars().all()
-        }
+        program_ids = {g.program_id for g in groups.values() if g.program_id is not None}
+        programs = (
+            {
+                p.id: p
+                for p in (
+                    await session.execute(select(Program).where(Program.id.in_(program_ids)))
+                )
+                .scalars()
+                .all()
+            }
+            if program_ids
+            else {}
+        )
         for gid_str, stats in per_group.items():
             gid = int(gid_str)
             g = groups.get(gid)
@@ -200,16 +240,11 @@ async def _execute_run(run_id: str) -> None:
             instance, detail = await _preflight(session, row.project_id, policy)
             if detail:
                 message = detail['message'][:2000]
-                _progress[run_id] = {
-                    "status": "failed",
-                    "progress": 0.0,
-                    "stage": "validation",
-                    "error": message,
-                }
                 row.status, row.stage, row.message = "failed", "validation", message
                 row.finished_at = datetime.now(timezone.utc)
                 session.add(row)
                 await session.commit()
+                _progress.pop(run_id, None)
                 return
 
             row.status, row.stage = "running", "solving"
@@ -233,13 +268,24 @@ async def _execute_run(run_id: str) -> None:
             room_by_key = {a.meeting_key: a.room_id for a in room_assignments}
             for key, slot_id in result.placements.items():
                 section_id, meeting_index = key.split("#")
+                room_id = room_by_key.get(key)
+                if room_id is None:
+                    session.add(
+                        UnassignedSession(
+                            run_id=run_id,
+                            section_id=int(section_id),
+                            meeting_index=int(meeting_index),
+                            reason="کلاس مناسب با نوع/ظرفیت مورد نیاز یافت نشد",
+                        )
+                    )
+                    continue
                 session.add(
                     Assignment(
                         run_id=run_id,
                         section_id=int(section_id),
                         meeting_index=int(meeting_index),
                         timeslot_id=slot_id,
-                        room_id=room_by_key[key],
+                        room_id=room_id,
                     )
                 )
             for key in result.unassigned:
@@ -274,18 +320,24 @@ async def _execute_run(run_id: str) -> None:
             row.metrics_json = json.dumps({**metrics.as_dict(), 'room_match_status': room_match.status}, ensure_ascii=False)
             session.add(row)
             await session.commit()
-            _progress[run_id] = {"status": "completed", "progress": 1.0, "stage": "done"}
+            _progress.pop(run_id, None)
         except Exception as exc:  # noqa: BLE001
-            row.status, row.stage, row.message = "failed", "error", str(exc)[:2000]
-            row.finished_at = datetime.now(timezone.utc)
-            session.add(row)
-            await session.commit()
-            _progress[run_id] = {
-                "status": "failed",
-                "progress": 0.0,
-                "stage": "error",
-                "error": str(exc),
-            }
+            await session.rollback()
+            fresh_row = (
+                (await session.execute(select(SolverRun).where(SolverRun.run_id == run_id)))
+                .scalars()
+                .first()
+            )
+            if fresh_row is not None:
+                fresh_row.status, fresh_row.stage, fresh_row.message = (
+                    "failed",
+                    "error",
+                    str(exc)[:2000],
+                )
+                fresh_row.finished_at = datetime.now(timezone.utc)
+                session.add(fresh_row)
+                await session.commit()
+            _progress.pop(run_id, None)
 
 
 @router.get("/by-project/{project_id}")

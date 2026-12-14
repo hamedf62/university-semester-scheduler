@@ -18,6 +18,11 @@ def test_policy_isolation(scheduler_client):
     c = scheduler_client
     _, a = _term_and_project(c)
     _, b = _term_and_project(c, 'B')
+    # پروژه A با ساخت B آرشیو شده و غیرقابل تغییر است؛ پس ابتدا A را فعال می‌کنیم
+    assert c.put(f'/api/projects/{a}/policy', json={
+        'enabled_goals': ['unassigned'], 'max_sessions_per_day_per_section': 2, 'minimize_room_waste': False
+    }).status_code == 403
+    assert c.post(f'/api/projects/{a}/activate').status_code == 200
     url = f'/api/projects/{a}/policy'
     response = c.get(url)
     assert response.status_code == 200

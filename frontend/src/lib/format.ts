@@ -13,6 +13,20 @@ export function fa(value: number | string | null | undefined): string {
   return String(value).replace(/\d/g, (digit) => FA_DIGITS[Number(digit)]);
 }
 
+/** نرمال‌سازی متن فارسی/عربی و ارقام برای جستجوی یکنواخت در کل سامانه. */
+export function fold(value: string | null | undefined): string {
+  if (!value) return "";
+  return value
+    .replace(/[ي]/g, "ی")
+    .replace(/[ك]/g, "ک")
+    .replace(/\u200c/g, " ")
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
 export function dayName(day: number): string {
   return DAYS[day] ?? `روز ${day}`;
 }
