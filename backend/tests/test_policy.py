@@ -7,6 +7,8 @@ from tests.test_term_workflow import _term_and_project
     {'enabled_goals': []}, {'enabled_goals': ['unassigned', 'bogus']},
     {'enabled_goals': ['unassigned', 'unassigned']}, {'enabled_goals': ['noon', 'unassigned']},
     {'max_sessions_per_day_per_section': 0}, {'max_sessions_per_day_per_section': 7},
+    {'max_section_population': 0}, {'max_section_population': 501},
+    {'max_general_section_population': 0}, {'max_general_section_population': 1001},
     {'ignore_capacity': True},
 ])
 def test_invalid_policy_order_or_limit(scheduler_client, body):
@@ -29,7 +31,13 @@ def test_policy_isolation(scheduler_client):
     defaults = response.json()
     assert defaults['available_goals'] == defaults['policy']['enabled_goals']
     assert defaults['hard_constraints']
-    custom = {'enabled_goals': ['unassigned', 'teacher_gap'], 'max_sessions_per_day_per_section': 2, 'minimize_room_waste': False}
+    custom = {
+        'enabled_goals': ['unassigned', 'teacher_gap'],
+        'max_sessions_per_day_per_section': 2,
+        'max_section_population': 45,
+        'max_general_section_population': 100,
+        'minimize_room_waste': False,
+    }
     assert c.put(url, json=custom).is_success
     assert c.get(url).json()['policy'] == custom
     assert c.get(f'/api/projects/{b}/policy').json() == defaults
@@ -83,7 +91,13 @@ async def test_snapshot_drives_worker_and_report(override, ready_project, schedu
 
     c = scheduler_client
     pid, *_ = ready_project
-    policy = {'enabled_goals': ['unassigned', 'teacher_gap'], 'max_sessions_per_day_per_section': 2, 'minimize_room_waste': False}
+    policy = {
+        'enabled_goals': ['unassigned', 'teacher_gap'],
+        'max_sessions_per_day_per_section': 2,
+        'max_section_population': 45,
+        'max_general_section_population': 100,
+        'minimize_room_waste': False,
+    }
     url = f'/api/projects/{pid}/policy'
     assert c.put(url, json=policy).is_success
     pending = []

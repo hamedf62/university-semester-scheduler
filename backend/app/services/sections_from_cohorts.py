@@ -6,6 +6,8 @@
 """
 
 from collections import defaultdict
+from dataclasses import dataclass
+import math
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +15,7 @@ from sqlmodel import delete, select
 
 from app.models import (
     Course,
+    Project,
     Section,
     SectionGroup,
     StudentGroup,
@@ -21,8 +24,46 @@ from app.models import (
 )
 from app.models.auth import CohortCourse
 from app.models.enums import RoomType
+from app.schemas.policy import PlanningPolicy
 from app.services.effective_kind import effective_room_kind, offering_kinds
+from app.services.import_offerings import normalise
 from app.services.term_data import active_classrooms
+
+
+@dataclass(frozen=True)
+class _CohortSlice:
+    group_id: int
+    population: int
+    subgroup_index: int = 0
+    subgroup_count: int = 1
+
+
+def is_general_course(course: Course) -> bool:
+    """تشخیص درس عمومی از نوع درس (`course_type`)؛ سایر دروس «مربوط به رشته» محسوب می‌شوند."""
+    return "عمومی" in normalise(course.course_type)
+
+
+def section_population_limit(course: Course, policy: PlanningPolicy, room_capacity: int) -> int:
+    """سقف مجاز جمعیت هر گروه درسی بر اساس عمومی/تخصصی بودن درس، سیاست پروژه و ظرفیت کلاس."""
+    is_general = is_general_course(course)
+    policy_cap = policy.max_general_section_population if is_general else policy.max_section_population
+    bounds = [policy_cap]
+    if room_capacity > 0:
+        bounds.append(room_capacity)
+    # پیش‌فرض شناسنامهٔ درس (۸۰) نباید سقف دروس عمومی (۱۰۰) را به پایین بکشد.
+    if course.max_population and course.max_population > 0:
+        if not (is_general and course.max_population == 80):
+            bounds.append(course.max_population)
+    return min(bounds)
+
+
+def balanced_group_sizes(population: int, max_size: int) -> list[int]:
+    """جمعیت بیش از حد نصاب را به k گروه متعادل (k = ceil(pop / max_size)) تقسیم می‌کند."""
+    if max_size <= 0 or population <= max_size:
+        return [population]
+    count = math.ceil(population / max_size)
+    base, rem = divmod(population, count)
+    return [base + 1] * rem + [base] * (count - rem)
 
 
 async def generate_sections(
@@ -85,6 +126,12 @@ async def generate_sections(
 
     rooms = await active_classrooms(session, project_id)
     term_kinds = await offering_kinds(session, project_id)
+    project = await session.get(Project, project_id)
+    policy = (
+        PlanningPolicy.model_validate_json(project.policy_json)
+        if project is not None and project.policy_json
+        else PlanningPolicy()
+    )
     sizes: dict[str, int] = {}
     for room in rooms:
         kind = _kind(room)
@@ -133,18 +180,43 @@ async def generate_sections(
             continue
 
         kind = effective_room_kind(None, term_kinds.get(course_id), course.required_room_type)
-        capacity = sizes.get(kind, 0)
+        room_capacity = sizes.get(kind, 0)
+        capacity = section_population_limit(course, policy, room_capacity)
 
-        # بزرگ‌ترین گروه‌ها اول تا بسته‌بندی ظرفیت بهینه شود (first-fit decreasing)
-        bins: list[list] = []
-        for row in sorted(rows, key=lambda r: -r.population):
+        # ورودی‌های بزرگ‌تر از سقف به‌طور متناسب به ۲ یا ۳ گروه (یا بیشتر) شکسته می‌شوند؛
+        # سپس گروه‌های کوچک هم‌استاد با first-fit decreasing تا سقف `capacity` ادغام می‌شوند.
+        items: list[_CohortSlice] = []
+        for row in sorted(rows, key=lambda r: (-r.population, r.group_id)):
+            parts = balanced_group_sizes(row.population, capacity)
+            if len(parts) == 1:
+                items.append(_CohortSlice(group_id=row.group_id, population=parts[0]))
+            else:
+                for idx, part_pop in enumerate(parts, start=1):
+                    items.append(
+                        _CohortSlice(
+                            group_id=row.group_id,
+                            population=part_pop,
+                            subgroup_index=idx,
+                            subgroup_count=len(parts),
+                        )
+                    )
+
+        bins: list[list[_CohortSlice]] = []
+        for item in sorted(items, key=lambda it: (-it.population, it.group_id, it.subgroup_index)):
+            if item.subgroup_count > 1:
+                # بخش‌های حاصل از شکست یک ورودی پرجمعیت جدا نگه داشته می‌شوند تا توازن حفظ شود.
+                bins.append([item])
+                continue
             for bucket in bins:
-                if capacity and sum(item.population for item in bucket) + row.population <= capacity:
-                    bucket.append(row)
+                if (
+                    capacity
+                    and not any(existing.group_id == item.group_id for existing in bucket)
+                    and sum(existing.population for existing in bucket) + item.population <= capacity
+                ):
+                    bucket.append(item)
                     break
             else:
-                # بدون کلاس مناسب، یا گروهی که تنها هم جا نمی‌شود: بخش مستقل
-                bins.append([row])
+                bins.append([item])
 
         for index, bucket in enumerate(bins, start=1):
             section = Section(
@@ -157,9 +229,16 @@ async def generate_sections(
             )
             session.add(section)
             await session.flush()
-            for row in bucket:
-                if row.group_id in groups:
-                    session.add(SectionGroup(section_id=section.id, group_id=row.group_id))
+            for item in bucket:
+                if item.group_id in groups:
+                    session.add(
+                        SectionGroup(
+                            section_id=section.id,
+                            group_id=item.group_id,
+                            subgroup_index=item.subgroup_index,
+                            subgroup_count=item.subgroup_count,
+                        )
+                    )
             created += 1
 
     await session.commit()

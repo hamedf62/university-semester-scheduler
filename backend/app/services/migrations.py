@@ -69,7 +69,22 @@ async def ensure_schema(engine: AsyncEngine) -> None:
         await _user_teacher_link(conn)
         await _user_must_change_password(conn)
         await _course_catalog_columns(conn)
+        await _section_group_partition_columns(conn)
         await conn.commit()
+
+
+async def _section_group_partition_columns(conn) -> None:
+    columns = await conn.run_sync(_columns, "section_group")
+    if not columns:
+        return
+    if "subgroup_index" not in columns:
+        await conn.execute(
+            text("ALTER TABLE section_group ADD COLUMN subgroup_index INTEGER NOT NULL DEFAULT 0")
+        )
+    if "subgroup_count" not in columns:
+        await conn.execute(
+            text("ALTER TABLE section_group ADD COLUMN subgroup_count INTEGER NOT NULL DEFAULT 1")
+        )
 
 
 async def _course_catalog_columns(conn) -> None:

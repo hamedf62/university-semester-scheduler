@@ -99,3 +99,6 @@ class SectionGroup(SQLModel, table=True):
 
     section_id: int = Field(foreign_key="section.id", primary_key=True)
     group_id: int = Field(foreign_key="studentgroup.id", primary_key=True)
+    #: شمارهٔ زیرگروه در تقسیم ورودی پرجمعیت (۰ = کل ورودی، ۱..k = زیرگروه)
+    subgroup_index: int = Field(default=0, ge=0)
+    subgroup_count: int = Field(default=1, ge=1)

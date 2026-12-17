@@ -60,7 +60,7 @@ export function PlanningPolicyPanel({ projectId }: { projectId: number }) {
           </div>
         </details>
 
-        <div className="grid gap-3 sm:grid-cols-2 items-center">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-center">
           <label className="form-control w-full">
             <span className="label-text text-xs mb-1">سقف جلسات روزانهٔ بخش</span>
             <input
@@ -70,6 +70,30 @@ export function PlanningPolicyPanel({ projectId }: { projectId: number }) {
               max={6}
               value={p.max_sessions_per_day_per_section}
               onChange={(e) => set({ ...p, max_sessions_per_day_per_section: Number(e.target.value) })}
+            />
+          </label>
+
+          <label className="form-control w-full">
+            <span className="label-text text-xs mb-1">سقف جمعیت دروس رشته (نفر)</span>
+            <input
+              type="number"
+              className="input input-bordered input-sm w-28"
+              min={1}
+              max={500}
+              value={p.max_section_population ?? 45}
+              onChange={(e) => set({ ...p, max_section_population: Number(e.target.value) })}
+            />
+          </label>
+
+          <label className="form-control w-full">
+            <span className="label-text text-xs mb-1">سقف جمعیت دروس عمومی (نفر)</span>
+            <input
+              type="number"
+              className="input input-bordered input-sm w-28"
+              min={1}
+              max={1000}
+              value={p.max_general_section_population ?? 100}
+              onChange={(e) => set({ ...p, max_general_section_population: Number(e.target.value) })}
             />
           </label>
 
@@ -153,7 +177,11 @@ export function PlanningPolicyPanel({ projectId }: { projectId: number }) {
               !draft ||
               save.isPending ||
               p.max_sessions_per_day_per_section < 1 ||
-              p.max_sessions_per_day_per_section > 6
+              p.max_sessions_per_day_per_section > 6 ||
+              (p.max_section_population ?? 45) < 1 ||
+              (p.max_section_population ?? 45) > 500 ||
+              (p.max_general_section_population ?? 100) < 1 ||
+              (p.max_general_section_population ?? 100) > 1000
             }
             onClick={() => save.mutate(p)}
           >

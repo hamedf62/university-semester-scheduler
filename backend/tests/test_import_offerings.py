@@ -160,3 +160,42 @@ def test_parse_workbook_extracts_classrooms_from_arabic_sheet(tmp_path):
         name_key("کارگریان مروستی نجمه"),
         name_key("پارسائیان زهرا"),
     }
+
+
+def test_parse_workbook_reads_continuation_sessions_and_col14_notes(tmp_path):
+    """ردیف‌های ادامه در فایل ۱۷ ستونی جلسهٔ دوم، استاد دوم و توضیحات ستون ۱۴ را حفظ می‌کنند."""
+    import openpyxl
+
+    path = tmp_path / "offering_cont.xlsx"
+    sheet = openpyxl.Workbook().active
+    sheet.append([
+        "دانشكده درس", "دانشكده درس", "گروه آموزشي", "گروه آموزشي", "شماره و گروه درس",
+        "نام درس", "کل", "ع", "ظر فيت", "ثبت نام شده", "تعداد ليست انتظار", "جنسيت",
+        "نام استاد", "زمان و مكان ارائه/ امتحان", "توضيحات",
+        "امكان اخذ درس توسط ساير مراكز", "حذف اضطراري",
+    ])
+    sheet.append([
+        18, "علوم انساني يزد", 16, "مديريت", "1816002_01", "اقتصاد خرد", 3, 0, 40, 25, 0,
+        "مختلط", "پارسائيان زهرا",
+        "درس(ت): يك شنبه 14:00-16:00 مکان: دانشكده علوم انساني يزد كلاس شماره 124-انساني",
+        "تلفيق با گروه مدیریت بازرگانی", "-", "امكان دارد",
+    ])
+    # ردیف ادامه: جلسه دوم + استاد دوم
+    sheet.append([
+        None, None, None, None, None, None, None, None, None, None, None, None,
+        "رحیمی حسین",
+        "درس(ت): سه شنبه 10:00-12:00 ز مکان: دانشكده علوم انساني يزد كلاس شماره 307-انساني",
+        None, None, None,
+    ])
+    sheet.parent.save(path)
+
+    parsed = parse_workbook(str(path))
+    assert len(parsed.sections) == 1
+    sec = parsed.sections[0]
+    assert len(sec.sessions) == 2
+    assert [(s.day, s.start, s.parity, s.room_code) for s in sec.sessions] == [
+        (1, "14:00", "both", "H-124"),
+        (3, "10:00", "even", "H-307"),
+    ]
+    assert "تلفیق" in sec.note
+    assert "رحیمی حسین" in sec.note

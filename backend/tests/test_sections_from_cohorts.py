@@ -220,3 +220,129 @@ async def test_teacher_assignment_respects_capability(session):
         await session.execute(select(Section).where(Section.code == "01"))
     ).scalars().one()
     assert section.teacher_id == qualified.id
+
+
+async def test_large_cohort_splits_into_two_and_three_balanced_groups(session):
+    """دروس رشته با سقف پیش‌فرض ۴۵: ۸۰ نفر ← دو گروه ۴۰؛ ۱۰۰ نفر ← سه گروه ۳۴/۳۳/۳۳."""
+    from app.models import Project, Term
+    from app.models.enums import SemesterType
+    from app.services.instance_builder import build_instance
+    from datetime import date
+
+    term = Term(code="1405-1", year=1405, semester=SemesterType.FIRST, start_date=date(2026, 9, 23), end_date=date(2027, 1, 20))
+    session.add(term)
+    await session.flush()
+    project = Project(id=1, name="۴۰۵۱", term_id=term.id)
+    session.add(project)
+    await session.commit()
+
+    # حتی وقتی سالن ۱۲۰ نفره وجود دارد، سقف دروس رشته ۴۵ نفر است (۸۰→۲ گروه، ۱۰۰→۳ گروه).
+    program, course1, groups, teacher = await _seed(session, capacities=[120], populations=[80, 100])
+    course2 = Course(code="BM102", name="اقتصاد خرد", units=2, required_room_type=RoomType.NORMAL, course_type="تخصصی")
+    session.add(course2)
+    await session.commit()
+    session.add(TeacherCourse(project_id=1, teacher_id=teacher.id, course_id=course2.id))
+    await session.commit()
+
+    await _link(session, [groups[0]], course1, teacher)
+    await _link(session, [groups[1]], course2, teacher)
+
+    created = await generate_sections(session, project_id=1, program_id=program.id)
+    assert created == 5
+
+    sec1 = (await session.execute(select(Section).where(Section.course_id == course1.id).order_by(Section.code))).scalars().all()
+    sec2 = (await session.execute(select(Section).where(Section.course_id == course2.id).order_by(Section.code))).scalars().all()
+    assert [s.population for s in sec1] == [40, 40]
+    assert [s.population for s in sec2] == [34, 33, 33]
+
+    links1 = (
+        await session.execute(
+            select(SectionGroup).where(SectionGroup.section_id.in_([s.id for s in sec1])).order_by(SectionGroup.subgroup_index)
+        )
+    ).scalars().all()
+    assert [(l.subgroup_index, l.subgroup_count) for l in links1] == [(1, 2), (2, 2)]
+
+    # در Instance ساخته‌شده، زیرگروه ۱ و ۲ تداخل کاذب ندارند.
+    inst = await build_instance(session, 1)
+    by_sec = {}
+    for m in inst.meetings:
+        by_sec.setdefault(m.section_id, m.group_ids)
+    assert by_sec[sec1[0].id] != by_sec[sec1[1].id]
+    assert not (set(by_sec[sec1[0].id]) & set(by_sec[sec1[1].id]))
+
+
+async def test_general_course_allows_100_while_major_splits_at_45(session):
+    """دروس عمومی تا ۱۰۰ نفر یک بخش می‌مانند، ولی دروس رشته در سقف ۴۵ نفر تقسیم می‌شوند."""
+    from datetime import date
+    from app.models import Project, Term
+    from app.models.enums import SemesterType
+
+    term = Term(code="1405-1", year=1405, semester=SemesterType.FIRST, start_date=date(2026, 9, 23), end_date=date(2027, 1, 20))
+    session.add(term)
+    await session.flush()
+    session.add(Project(id=1, name="عمومی-رشته", term_id=term.id))
+    await session.commit()
+
+    program, major_course, groups, teacher = await _seed(session, capacities=[120], populations=[95])
+    major_course.course_type = "تخصصی"
+    gen_course = Course(code="GN101", name="اندیشه اسلامی", units=2, required_room_type=RoomType.NORMAL, course_type="عمومی")
+    gen_over = Course(code="GN102", name="فارسی عمومی", units=2, required_room_type=RoomType.NORMAL, course_type="عمومی")
+    session.add_all([gen_course, gen_over])
+    await session.commit()
+    session.add_all([
+        TeacherCourse(project_id=1, teacher_id=teacher.id, course_id=gen_course.id),
+        TeacherCourse(project_id=1, teacher_id=teacher.id, course_id=gen_over.id),
+    ])
+    await session.commit()
+
+    await _link(session, [groups[0]], major_course, teacher)
+    await _link(session, [groups[0]], gen_course, teacher)
+    g2 = StudentGroup(name="گروه ۱۲۰", code="G120", program_id=program.id, entry_year=1404, entry_semester=1, population=120)
+    session.add(g2)
+    await session.commit()
+    await _link(session, [g2], gen_over, teacher)
+
+    assert await generate_sections(session, project_id=1, program_id=program.id) == 6
+    maj_secs = (await session.execute(select(Section).where(Section.course_id == major_course.id))).scalars().all()
+    gen95_secs = (await session.execute(select(Section).where(Section.course_id == gen_course.id))).scalars().all()
+    gen120_secs = (await session.execute(select(Section).where(Section.course_id == gen_over.id))).scalars().all()
+    assert sorted((s.population for s in maj_secs), reverse=True) == [32, 32, 31]
+    assert [s.population for s in gen95_secs] == [95]
+    assert [s.population for s in gen120_secs] == [60, 60]
+
+
+async def test_subgroups_can_run_concurrently_without_false_conflict(session):
+    """دو زیرگروه یک ورودی می‌توانند در یک ساعت کلاس‌های متفاوت یا موازی داشته باشند."""
+    from datetime import date
+    from app.models import Project, Term, TimeSlot
+    from app.models.enums import SemesterType
+    from app.services.instance_builder import build_instance
+    from app.solver.solve import SolveConfig, solve_lexicographic
+
+    term = Term(code="1405-1", year=1405, semester=SemesterType.FIRST, start_date=date(2026, 9, 23), end_date=date(2027, 1, 20))
+    session.add(term)
+    await session.flush()
+    session.add(Project(id=1, name="آزمون", term_id=term.id))
+    session.add(TimeSlot(day_of_week=0, ordinal=0, start_time="08:00", end_time="10:00"))
+    await session.commit()
+
+    # فقط ۱ اسلات زمانی و ۲ کلاس ۵۰ نفره و ۲ استاد برای دو درس؛ اگر ۸۰ نفر نشکند یا تداخل کاذب باشد حل نمی‌شود!
+    program, course1, groups, t1 = await _seed(session, capacities=[50, 50], populations=[80])
+    t2 = Teacher(first_name="سارا", last_name="دوم", name="سارا دوم", code="T2")
+    session.add(t2)
+    await session.flush()
+    session.add(TeacherCourse(project_id=1, teacher_id=t2.id, course_id=course1.id))
+    session.add(TeacherAvailability(teacher_id=t2.id, project_id=1, day_of_week=0, start_ordinal=0, end_ordinal=0))
+    course1.units = 2
+    await session.commit()
+
+    await _link(session, groups, course1, t1)
+    assert await generate_sections(session, project_id=1, program_id=program.id) == 2
+    secs = (await session.execute(select(Section).order_by(Section.code))).scalars().all()
+    secs[1].teacher_id = t2.id
+    await session.commit()
+
+    inst = await build_instance(session, 1)
+    result = solve_lexicographic(inst, SolveConfig(seconds_per_level=5, total_seconds=10, workers=1))
+    assert len(result.placements) == 2
+    assert len(result.unassigned) == 0

@@ -270,7 +270,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export interface PlanningPolicy { enabled_goals:string[]; max_sessions_per_day_per_section:number; minimize_room_waste:boolean }
+export interface PlanningPolicy {
+  enabled_goals: string[];
+  max_sessions_per_day_per_section: number;
+  max_section_population?: number;
+  max_general_section_population?: number;
+  minimize_room_waste: boolean;
+}
 export interface RoomKind { code: string; label: string; is_active: boolean }
 
 export const api = {

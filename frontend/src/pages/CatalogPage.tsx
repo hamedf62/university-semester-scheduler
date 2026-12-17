@@ -12,7 +12,7 @@ type Tab = "courses" | "classrooms" | "groups" | "faculties" | "programs";
 
 const tabs: { key: Tab; label: string; resource: string; columns: string[] }[] = [
   { key: "courses", label: "دروس", resource: "courses",
-    columns: ["code", "name", "department", "degree_level", "units", "units_practical", "required_room_type", "is_active"] },
+    columns: ["code", "name", "department", "degree_level", "course_type", "units", "units_practical", "required_room_type", "is_active"] },
   { key: "classrooms", label: "کلاس‌ها", resource: "classrooms",
     columns: ["code", "name", "capacity", "type", "building"] },
   { key: "groups", label: "گروه‌های دانشجویی", resource: "groups",
@@ -26,7 +26,7 @@ const headers: Record<string, string> = {
   code: "کد", name: "نام", degree: "مقطع", units: "واحد", units_practical: "عملی",
   required_room_type: "نوع کلاس", capacity: "ظرفیت", type: "نوع", building: "ساختمان",
   population: "جمعیت", current_semester: "ترم جاری", department: "گروه آموزشی",
-  degree_level: "مقطع درس", is_active: "وضعیت"
+  degree_level: "مقطع درس", course_type: "نوع درس", is_active: "وضعیت"
 };
 
 //: برچسب فارسی برای مقادیر شمارشی؛ نمایش مقدار خام به کاربر غلط است.
@@ -161,6 +161,7 @@ export function CatalogPage() {
           { key: "name", label: "نام درس", type: "text" },
           { key: "department", label: "گروه آموزشی", type: "text" },
           { key: "degree_level", label: "مقطع درس", type: "text" },
+          { key: "course_type", label: "نوع درس", type: "select", options: ["", "تخصصی", "اصلی", "پایه", "اختیاری", "عمومی", "جبرانی", "مهارتی"] },
           { key: "units", label: "واحد", type: "number" },
           { key: "units_practical", label: "واحد عملی", type: "number" },
           { key: "required_room_type", label: "نوع کلاس", type: "select", options: roomTypes },

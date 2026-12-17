@@ -69,9 +69,9 @@ async def build_report(session: AsyncSession, run_id: str) -> dict:
         else {}
     )
 
-    groups_by_section = {}
+    groups_by_section: dict[int, list] = {}
     for link in links:
-        groups_by_section.setdefault(link.section_id, []).append(link.group_id)
+        groups_by_section.setdefault(link.section_id, []).append(link)
 
     schedule = []
     for row in rows:
@@ -83,6 +83,15 @@ async def build_report(session: AsyncSession, run_id: str) -> dict:
         teacher = teachers.get(section.teacher_id) if section.teacher_id else None
         room = rooms.get(row.room_id)
         gids = groups_by_section.get(section.id, [])
+        group_labels = []
+        for link in gids:
+            g_obj = groups.get(link.group_id)
+            if not g_obj:
+                continue
+            if link.subgroup_index > 0 and link.subgroup_count > 1:
+                group_labels.append(f"{g_obj.name} (گروه {link.subgroup_index} از {link.subgroup_count})")
+            else:
+                group_labels.append(g_obj.name)
         # برچسب هفته از همان الگوی حل‌کننده گرفته می‌شود، نه از کل بخش
         pattern = meeting_weeks(
             course.units if course else 1,
@@ -111,7 +120,7 @@ async def build_report(session: AsyncSession, run_id: str) -> dict:
                 "notes": section.notes,
                 "section_code": section.code,
                 "teacher_name": teacher.name if teacher else "",
-                "group_names": "، ".join(groups[g].name for g in gids if g in groups),
+                "group_names": "، ".join(group_labels),
                 "room_name": room.name if room else "",
                 "room_capacity": room.capacity if room else 0,
                 "population": section.population,

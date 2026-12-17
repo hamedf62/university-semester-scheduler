@@ -218,7 +218,10 @@ def parse_workbook(source: str | io.BytesIO) -> ParsedWorkbook:
 
     workbook = openpyxl.load_workbook(source, data_only=True, read_only=True)
     sheet = workbook[workbook.sheetnames[0]]
-    rows = list(sheet.iter_rows(min_row=2, values_only=True))
+    all_rows = list(sheet.iter_rows(min_row=1, values_only=True))
+    header = [normalise(c) for c in (all_rows[0] if all_rows else [])]
+    has_17_cols = len(header) <= 17 or (len(header) > 14 and "توضیح" in header[14])
+    rows = all_rows[1:]
 
     faculty_name = ""
     faculty_code = ""
@@ -227,14 +230,61 @@ def parse_workbook(source: str | io.BytesIO) -> ParsedWorkbook:
     skipped = 0
     last: ParsedSection | None = None
 
+    def _parse_session_chunks(text: str, section_obj: ParsedSection, f_name: str) -> None:
+        for chunk in re.split(r"[،,]\s*(?=درس\()", normalise(text)):
+            found = SESSION_RE.match(chunk.strip())
+            if not found:
+                continue
+            day_name = found.group("day").strip(" ،")
+            day = DAY_INDEX.get(day_name.replace("  ", " "))
+            if day is None:
+                for key, value in DAY_INDEX.items():
+                    if key in day_name:
+                        day = value
+                        break
+            if day is None or day > 5:
+                continue
+            code, name, kind = room_of(found.group("place"), f_name)
+            parity = {"ف": "odd", "ز": "even"}.get(found.group("parity") or "", "both")
+            section_obj.sessions.append(
+                ParsedSession(
+                    kind=found.group("kind"),
+                    day=day,
+                    start=found.group("start").zfill(5),
+                    end=found.group("end").zfill(5),
+                    parity=parity,
+                    location=normalise(found.group("place")),
+                    room_code=code,
+                    room_name=name,
+                    room_type=kind,
+                )
+            )
+
     for index, row in enumerate(rows, start=2):
-        row = list(row) + [None] * (21 - len(row))
+        row = list(row) + [None] * max(0, 21 - len(row))
         raw_code = normalise(row[4])
-        restriction = normalise(row[15])
+        note_col = row[14] if has_17_cols else row[20]
+        restriction = "" if has_17_cols else normalise(row[15])
 
         if not raw_code:
-            if last is not None and restriction and restriction not in ("ندارد", "-"):
-                last.restrictions = (last.restrictions + "؛ " + restriction).strip("؛ ")
+            if last is not None:
+                if restriction and restriction not in ("ندارد", "-"):
+                    last.restrictions = (last.restrictions + "؛ " + restriction).strip("؛ ")
+                cont_sched = normalise(row[13])
+                if cont_sched:
+                    _parse_session_chunks(cont_sched, last, faculty_name)
+                cont_teacher = normalise(row[12])
+                if (
+                    cont_teacher
+                    and cont_teacher not in ("", "-", "اساتید گروه آموزشی")
+                    and cont_teacher != last.teacher_name
+                ):
+                    extra_t = f"استاد دیگر: {cont_teacher}"
+                    if extra_t not in last.note:
+                        last.note = (last.note + " | " + extra_t).strip(" |")
+                cont_note = normalise(note_col)
+                if cont_note and cont_note not in last.note:
+                    last.note = (last.note + " | " + cont_note).strip(" |")
             continue
 
         faculty_name = faculty_name or normalise(row[1])
@@ -244,6 +294,7 @@ def parse_workbook(source: str | io.BytesIO) -> ParsedWorkbook:
         if not match:
             warnings.append(f"ردیف {index}: کد درس نامعتبر «{raw_code}» نادیده گرفته شد.")
             skipped += 1
+            last = None
             continue
 
         units = to_int(row[6], 0) or 0
@@ -252,6 +303,7 @@ def parse_workbook(source: str | io.BytesIO) -> ParsedWorkbook:
                 f"ردیف {index}: تعداد واحد «{normalise(row[6])}» خارج از بازهٔ ۱ تا ۶ است؛ ردیف رد شد."
             )
             skipped += 1
+            last = None
             continue
 
         department = normalise(row[3])
@@ -271,37 +323,10 @@ def parse_workbook(source: str | io.BytesIO) -> ParsedWorkbook:
             teacher_name=teacher,
             department=department,
             restrictions="" if restriction in ("ندارد", "-") else restriction,
-            note=normalise(row[20]),
+            note=normalise(note_col),
         )
 
-        for chunk in re.split(r"[،,]\s*(?=درس\()", normalise(row[13])):
-            found = SESSION_RE.match(chunk.strip())
-            if not found:
-                continue
-            day_name = found.group("day").strip(" ،")
-            day = DAY_INDEX.get(day_name.replace("  ", " "))
-            if day is None:
-                for key, value in DAY_INDEX.items():
-                    if key in day_name:
-                        day = value
-                        break
-            if day is None or day > 5:
-                continue
-            code, name, kind = room_of(found.group("place"), faculty_name)
-            parity = {"ف": "odd", "ز": "even"}.get(found.group("parity") or "", "both")
-            parsed.sessions.append(
-                ParsedSession(
-                    kind=found.group("kind"),
-                    day=day,
-                    start=found.group("start").zfill(5),
-                    end=found.group("end").zfill(5),
-                    parity=parity,
-                    location=normalise(found.group("place")),
-                    room_code=code,
-                    room_name=name,
-                    room_type=kind,
-                )
-            )
+        _parse_session_chunks(row[13], parsed, faculty_name)
 
         sections.append(parsed)
         last = parsed
@@ -660,6 +685,10 @@ async def import_workbook(
         if parsed.note:
             notes.append(parsed.note)
 
+        is_non_class = any(
+            word in normalise(parsed.course_name)
+            for word in ("پایان نامه", "رساله", "کارآموزی", "کارورزی", "امتحان جامع")
+        )
         session.add(
             Section(
                 project_id=project.id,
@@ -669,6 +698,7 @@ async def import_workbook(
                 population=max(1, parsed.registered),
                 meetings_override=parsed.units,
                 required_room_type=room_type,
+                is_schedulable=not is_non_class,
                 notes=" | ".join(notes)[:900],
             )
         )

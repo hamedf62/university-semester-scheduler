@@ -160,11 +160,12 @@ async def run_goals(run_id: str, session: AsyncSession = Depends(get_session)):
     per_group = metrics.get("per_group") or {}
     group_breakdown = []
     if per_group:
-        group_ids = [int(gid_str) for gid_str in per_group]
+        raw_ids = [int(gid_str) for gid_str in per_group]
+        real_ids = sorted({gid if gid >= 0 else (-gid) // 10000 for gid in raw_ids})
         groups = {
             g.id: g
             for g in (
-                await session.execute(select(StudentGroup).where(StudentGroup.id.in_(group_ids)))
+                await session.execute(select(StudentGroup).where(StudentGroup.id.in_(real_ids)))
             )
             .scalars()
             .all()
@@ -184,11 +185,14 @@ async def run_goals(run_id: str, session: AsyncSession = Depends(get_session)):
         )
         for gid_str, stats in per_group.items():
             gid = int(gid_str)
-            g = groups.get(gid)
+            real_gid = gid if gid >= 0 else (-gid) // 10000
+            slice_no = None if gid >= 0 else ((-gid) % 10000) + 1
+            g = groups.get(real_gid)
             prog = programs.get(g.program_id) if g else None
+            base_name = g.name if g else f"گروه {real_gid}"
             group_breakdown.append({
                 "group_id": gid,
-                "group_name": g.name if g else f"گروه {gid}",
+                "group_name": f"{base_name} — زیرگروه {slice_no}" if slice_no is not None else base_name,
                 "program_name": prog.name if prog else "",
                 "entry_year": g.entry_year if g else None,
                 "entry_semester": g.entry_semester if g else None,
@@ -198,7 +202,7 @@ async def run_goals(run_id: str, session: AsyncSession = Depends(get_session)):
                 "gap_hours": stats.get("gap_hours", 0),
                 "active_days": stats.get("active_days", []),
             })
-        group_breakdown.sort(key=lambda x: (x["program_name"], x["entry_year"] or 0, x["entry_semester"] or 0))
+        group_breakdown.sort(key=lambda x: (x["program_name"], x["entry_year"] or 0, x["entry_semester"] or 0, x["group_name"]))
     return {
         "goals": normalise_goal_values(goals, int(metrics.get("weeks") or 1)),
         "metrics": metrics,

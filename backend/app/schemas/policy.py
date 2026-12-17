@@ -18,6 +18,8 @@ class PlanningPolicy(BaseModel):
     model_config = ConfigDict(extra='forbid')
     enabled_goals: GoalOrder = Field(default_factory=lambda: list(DEFAULT_ORDER))
     max_sessions_per_day_per_section: int = Field(default=1, ge=1, le=6)
+    max_section_population: int = Field(default=45, ge=1, le=500)
+    max_general_section_population: int = Field(default=100, ge=1, le=1000)
     minimize_room_waste: bool = True
 
 
@@ -32,6 +34,7 @@ HARD_CONSTRAINTS = [
         ('room_availability', 'فعال بودن و تعطیل نبودن کلاس', 'منابع ترم و تعطیلی کلاس'),
         ('room_kind', 'کاربری کلاس', 'بخش، ارائهٔ ترمی و درس پایه'),
         ('room_capacity', 'ظرفیت کافی', 'ظرفیت کلاس و جمعیت بخش'),
+        ('section_population', 'سقف جمعیت کلاس (دروس رشته ۴۵ / دروس عمومی ۱۰۰)', 'سیاست پروژه و نوع درس'),
         ('group_days', 'روزهای مجاز گروه', 'گروه دانشجویی'),
         ('teacher_load', 'سقف هفتگی استاد', 'اساتید پروژه یا پروندهٔ استاد'),
         ('section_daily_limit', 'سقف روزانهٔ بخش', 'سیاست پروژه'),

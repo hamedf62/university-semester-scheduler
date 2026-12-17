@@ -1,5 +1,7 @@
 """ساخت Instance از دیتابیس. تنها لایه‌ای که SQL می‌بیند."""
 
+import math
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -91,6 +93,23 @@ async def build_instance(session: AsyncSession, project_id: int) -> Instance:
     for row in unavailable_rows:
         unavailable.setdefault(row.classroom_id, set()).add(row.timeslot_id)
 
+    # گروه‌هایی که بین چند زیرگروه تقسیم شده‌اند روی برش‌های اتمی LCM نگاشت می‌شوند
+    # تا دو زیرگروه تداخل کاذب نداشته باشند، ولی دروس مشترک کل ورودی با همهٔ زیرگروه‌ها قفل شوند.
+    group_split_counts: dict[int, set[int]] = {}
+    for section in sections:
+        for link in section.groups:
+            if link.subgroup_index > 0 and link.subgroup_count > 1:
+                group_split_counts.setdefault(link.group_id, set()).add(link.subgroup_count)
+    group_lcm = {gid: math.lcm(*counts) for gid, counts in group_split_counts.items()}
+
+    raw_group_pop = await group_populations(session, project_id)
+    solver_group_pop = dict(raw_group_pop)
+    for gid, lcm_val in group_lcm.items():
+        total_pop = max(1, raw_group_pop.get(gid, 1))
+        base, rem = divmod(total_pop, lcm_val)
+        for u in range(lcm_val):
+            solver_group_pop[-(gid * 10000 + u)] = max(1, base + (1 if u < rem else 0))
+
     meetings = []
     for section in sections:
         course = courses.get(section.course_id)
@@ -100,8 +119,29 @@ async def build_instance(session: AsyncSession, project_id: int) -> Instance:
         room_kind = effective_room_kind(
             section.required_room_type, term_kinds.get(course.id), course.required_room_type
         )
-        group_ids = tuple(link.group_id for link in section.groups)
-        group_list = [groups[gid] for gid in group_ids if gid in groups]
+        raw_group_ids = tuple(link.group_id for link in section.groups)
+        group_list = [groups[gid] for gid in raw_group_ids if gid in groups]
+        conflict_ids: list[int] = []
+        label_names: list[str] = []
+        for link in section.groups:
+            group_obj = groups.get(link.group_id)
+            if group_obj is not None:
+                if link.subgroup_index > 0 and link.subgroup_count > 1:
+                    label_names.append(f"{group_obj.name} ({link.subgroup_index}/{link.subgroup_count})")
+                else:
+                    label_names.append(group_obj.name)
+            lcm_val = group_lcm.get(link.group_id)
+            if not lcm_val:
+                conflict_ids.append(link.group_id)
+            elif link.subgroup_index > 0 and link.subgroup_count > 1:
+                span = lcm_val // link.subgroup_count
+                start_u = (link.subgroup_index - 1) * span
+                for u in range(start_u, start_u + span):
+                    conflict_ids.append(-(link.group_id * 10000 + u))
+            else:
+                for u in range(lcm_val):
+                    conflict_ids.append(-(link.group_id * 10000 + u))
+
         allowed_days = _allowed_days(group_list)
         allowed_slots = _allowed_slots(slots, windows.get(section.teacher_id, []), allowed_days)
         degree = "bachelor"
@@ -126,8 +166,8 @@ async def build_instance(session: AsyncSession, project_id: int) -> Instance:
                     teacher_name=teacher.name if teacher else "",
                     room_kind=room_kind,
                     population=section.population,
-                    group_ids=group_ids,
-                    group_names=tuple(g.name for g in group_list),
+                    group_ids=tuple(dict.fromkeys(conflict_ids)),
+                    group_names=tuple(label_names),
                     allowed_slots=tuple(dict.fromkeys(allowed_slots)),
                     weeks=tuple(meet_weeks),
                     degree=degree,
@@ -157,7 +197,7 @@ async def build_instance(session: AsyncSession, project_id: int) -> Instance:
         teacher_max_sessions={
             t.id: (term_settings.get(t.id) or t.max_sessions_per_week) for t in teachers.values()
         },
-        group_population=await group_populations(session, project_id),
+        group_population=solver_group_pop,
     )
 
 
