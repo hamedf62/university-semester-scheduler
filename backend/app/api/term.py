@@ -22,7 +22,10 @@ from app.models import (
     TeacherCourse,
 )
 from app.models.auth import Role, User
+from app.schemas.policy import PlanningPolicy
 from app.services.auth import DATA_ENTRY_ROLES, require_role
+from app.services.cohorts import needs_merge
+from app.services.sections_from_cohorts import small_cohorts_report
 
 router = APIRouter(prefix="/terms", tags=["Term data"])
 staff = require_role(*DATA_ENTRY_ROLES)
@@ -109,7 +112,13 @@ async def set_room_state(
 @router.get("/{project_id}/cohorts")
 async def term_cohorts(project_id: int, session: AsyncSession = Depends(get_session)):
     """گروه‌های ورودی با جمعیت پیش‌فرض و جمعیت اعلامی همین ترم."""
-    await _project(session, project_id)
+    project = await _project(session, project_id)
+    policy = (
+        PlanningPolicy.model_validate_json(project.policy_json)
+        if project.policy_json
+        else PlanningPolicy()
+    )
+    min_pop = policy.min_cohort_population
     groups = list(
         (await session.execute(select(StudentGroup).order_by(StudentGroup.name))).scalars().all()
     )
@@ -136,10 +145,26 @@ async def term_cohorts(project_id: int, session: AsyncSession = Depends(get_sess
             if group.id in overrides
             else group.population,
             "is_overridden": group.id in overrides,
+            "needs_merge": needs_merge(
+                overrides[group.id].population if group.id in overrides else group.population,
+                min_pop,
+            ),
+            "merge_threshold": min_pop,
             "note": overrides[group.id].note if group.id in overrides else "",
         }
         for group in groups
     ]
+
+
+@router.get("/{project_id}/cohorts/merge-candidates")
+async def cohort_merge_candidates(
+    project_id: int,
+    min_population: int | None = None,
+    session: AsyncSession = Depends(get_session),
+):
+    """فهرست گروه‌های ورودی زیر حد نصاب (پیش‌فرض ۱۰ نفر) نیازمند تلفیق در همین ترم."""
+    await _project(session, project_id)
+    return await small_cohorts_report(session, project_id, min_population=min_population)
 
 
 @router.put("/{project_id}/cohorts", status_code=204)

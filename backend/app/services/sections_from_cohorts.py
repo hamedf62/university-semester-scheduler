@@ -247,3 +247,79 @@ async def generate_sections(
 
 def _kind(room) -> str:
     return room.type.value if isinstance(room.type, RoomType) else str(room.type or "normal")
+
+
+async def small_cohorts_report(
+    session: AsyncSession, project_id: int, min_population: int | None = None
+) -> dict:
+    """گروه‌های ورودی زیر حد نصاب (پیش‌فرض ۱۰ نفر) که باید با گروه‌های دیگر تلفیق شوند."""
+    from app.models import Program, ProjectCohort
+
+    project = await session.get(Project, project_id)
+    policy = (
+        PlanningPolicy.model_validate_json(project.policy_json)
+        if project is not None and project.policy_json
+        else PlanningPolicy()
+    )
+    threshold = policy.min_cohort_population if min_population is None else min_population
+
+    programs = {p.id: p for p in (await session.execute(select(Program))).scalars().all()}
+    groups = list((await session.execute(select(StudentGroup))).scalars().all())
+    overrides = {
+        row.group_id: row
+        for row in (
+            await session.execute(
+                select(ProjectCohort).where(ProjectCohort.project_id == project_id)
+            )
+        ).scalars().all()
+    }
+    sections = {
+        s.id: s
+        for s in (
+            await session.execute(select(Section).where(Section.project_id == project_id))
+        ).scalars().all()
+    }
+    group_sections: dict[int, list[Section]] = defaultdict(list)
+    if sections:
+        links = (
+            await session.execute(
+                select(SectionGroup).where(SectionGroup.section_id.in_(list(sections.keys())))
+            )
+        ).scalars().all()
+        for link in links:
+            if link.section_id in sections:
+                group_sections[link.group_id].append(sections[link.section_id])
+
+    items = []
+    for group in sorted(groups, key=lambda g: (g.program_id, -g.entry_year, g.entry_semester)):
+        override = overrides.get(group.id)
+        pop = override.population if override is not None else group.population
+        if pop >= threshold:
+            continue
+        sec_list = group_sections.get(group.id, [])
+        standalone_small = sum(1 for s in sec_list if s.population < threshold)
+        program = programs.get(group.program_id)
+        items.append(
+            {
+                "group_id": group.id,
+                "code": group.code,
+                "name": group.name,
+                "program_id": group.program_id,
+                "program_name": program.name if program else "",
+                "entry_year": group.entry_year,
+                "entry_semester": group.entry_semester,
+                "current_semester": group.current_semester,
+                "population": pop,
+                "deficit": threshold - pop,
+                "section_count": len(sec_list),
+                "standalone_small_sections": standalone_small,
+                "note": override.note if override is not None else "",
+            }
+        )
+
+    return {
+        "project_id": project_id,
+        "min_cohort_population": threshold,
+        "count": len(items),
+        "items": items,
+    }

@@ -20,6 +20,7 @@ class PlanningPolicy(BaseModel):
     max_sessions_per_day_per_section: int = Field(default=1, ge=1, le=6)
     max_section_population: int = Field(default=45, ge=1, le=500)
     max_general_section_population: int = Field(default=100, ge=1, le=1000)
+    min_cohort_population: int = Field(default=10, ge=1, le=200)
     minimize_room_waste: bool = True
 
 

@@ -36,6 +36,7 @@ def test_policy_isolation(scheduler_client):
         'max_sessions_per_day_per_section': 2,
         'max_section_population': 45,
         'max_general_section_population': 100,
+        'min_cohort_population': 10,
         'minimize_room_waste': False,
     }
     assert c.put(url, json=custom).is_success
@@ -96,6 +97,7 @@ async def test_snapshot_drives_worker_and_report(override, ready_project, schedu
         'max_sessions_per_day_per_section': 2,
         'max_section_population': 45,
         'max_general_section_population': 100,
+        'min_cohort_population': 10,
         'minimize_room_waste': False,
     }
     url = f'/api/projects/{pid}/policy'

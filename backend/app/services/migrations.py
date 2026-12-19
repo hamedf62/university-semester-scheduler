@@ -70,7 +70,42 @@ async def ensure_schema(engine: AsyncEngine) -> None:
         await _user_must_change_password(conn)
         await _course_catalog_columns(conn)
         await _section_group_partition_columns(conn)
+        await _studentgroup_program_code_index(conn)
         await conn.commit()
+
+
+async def _studentgroup_program_code_index(conn) -> None:
+    """کد گروه ورودی (`4021`, `4031`, ...) به‌صورت ترکیبی در هر رشته یکتا است، نه کل دانشگاه."""
+    columns = await conn.run_sync(_columns, "studentgroup")
+    if not columns:
+        return
+    dialect = conn.dialect.name
+    if dialect == "sqlite":
+        indexes = await conn.run_sync(lambda c: inspect(c).get_indexes("studentgroup"))
+        for idx in indexes:
+            if idx.get("name") == "ix_studentgroup_code" and idx.get("unique"):
+                await conn.execute(text("DROP INDEX ix_studentgroup_code"))
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_studentgroup_code ON studentgroup (code)")
+        )
+        await conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_studentgroup_program_code "
+                "ON studentgroup (program_id, code)"
+            )
+        )
+    elif dialect == "postgresql":
+        await conn.execute(text("ALTER TABLE studentgroup DROP CONSTRAINT IF EXISTS studentgroup_code_key"))
+        await conn.execute(text("DROP INDEX IF EXISTS ix_studentgroup_code"))
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_studentgroup_code ON studentgroup (code)")
+        )
+        await conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_studentgroup_program_code "
+                "ON studentgroup (program_id, code)"
+            )
+        )
 
 
 async def _section_group_partition_columns(conn) -> None:

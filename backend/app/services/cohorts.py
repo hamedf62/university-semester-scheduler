@@ -6,6 +6,28 @@ from sqlmodel import select
 from app.models import Program, StudentGroup
 
 
+def parse_term_code(term_code: str) -> tuple[int, int]:
+    """تبدیل کد ترم ورودی گلستان به (سال شمسی، نیمسال): e.g. '4051' -> (1405, 1)."""
+    raw = str(term_code).strip()
+    if len(raw) == 4 and raw.isdigit():
+        year = 1000 + int(raw[:3])
+        semester = int(raw[3])
+        if semester in (1, 2):
+            return year, semester
+    if "-" in raw:
+        parts = raw.split("-", 1)
+        if len(parts[0]) == 4 and parts[0].isdigit() and parts[1] in ("1", "2"):
+            return int(parts[0]), int(parts[1])
+    raise ValueError(f"invalid entry term code: {term_code!r}")
+
+
+def semester_number(
+    entry_year: int, entry_semester: int, target_year: int = 1405, target_semester: int = 1
+) -> int:
+    """شمارهٔ ترم تحصیلی دانشجو در نیمسال هدف (از ۱ تا ۱۲)."""
+    return max(1, min(12, (target_year - entry_year) * 2 + (target_semester - entry_semester) + 1))
+
+
 def cohort_code(entry_year: int, entry_semester: int) -> str:
     """1402 + 1 -> "4021"؛ 1403 + 2 -> "4032"."""
     if entry_semester not in (1, 2):
@@ -18,7 +40,19 @@ def cohort_name(program_name: str, entry_year: int, entry_semester: int) -> str:
     return f"{program_name} — ورودی {entry_year} {term}"
 
 
-async def upsert_cohorts(session: AsyncSession, program_id: int, rows: list[dict]):
+def needs_merge(population: int, min_population: int = 10) -> bool:
+    """گروه‌های زیر حد نصاب (پیش‌فرض ۱۰ نفر) باید با گروه دیگر تلفیق شوند."""
+    return 0 < population < min_population
+
+
+async def upsert_cohorts(
+    session: AsyncSession,
+    program_id: int,
+    rows: list[dict],
+    *,
+    target_year: int = 1405,
+    target_semester: int = 1,
+):
     program = await session.get(Program, program_id)
     if program is None:
         raise ValueError("program not found")
@@ -47,12 +81,13 @@ async def upsert_cohorts(session: AsyncSession, program_id: int, rows: list[dict
                 program_id=program_id,
                 entry_year=year,
                 entry_semester=semester,
-                current_semester=max(1, min(12, (1404 - year) * 2 + (1 - semester) + 1)),
+                current_semester=semester_number(year, semester, target_year, target_semester),
                 population=population,
             )
             session.add(existing)
         else:
             existing.population = population
+            existing.current_semester = semester_number(year, semester, target_year, target_semester)
             session.add(existing)
         created.append(existing)
 

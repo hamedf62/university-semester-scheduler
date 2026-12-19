@@ -1,5 +1,6 @@
 from typing import List, Optional
 
+from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, Relationship, SQLModel
 
 from app.models.enums import WeekParity
@@ -47,10 +48,13 @@ class StudentGroup(SQLModel, table=True):
     """گروه دانشجویی (ورودی یک رشته)."""
 
     __tablename__ = "studentgroup"
+    __table_args__ = (
+        UniqueConstraint("program_id", "code", name="uq_studentgroup_program_code"),
+    )
 
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str = Field(index=True)
-    code: str = Field(index=True, unique=True)
+    code: str = Field(index=True)
     program_id: int = Field(foreign_key="program.id", index=True)
     entry_year: int
     entry_semester: int = Field(default=1, ge=1, le=2)
